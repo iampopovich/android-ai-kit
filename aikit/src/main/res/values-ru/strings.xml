@@ -151,4 +151,16 @@
     <string name="aikit_sources_section">Какие данные доступны ассистенту</string>
     <string name="aikit_memory_add">Добавить заметку</string>
     <string name="aikit_memory_edit">Изменить заметку</string>
+    <string name="aikit_artifacts_title">Сохранённые результаты</string>
+    <string name="aikit_artifacts_empty">Пока ничего нет. Сюда ассистент сохраняет планы и отчёты.</string>
+    <string name="aikit_skills_title">Чему научился ассистент</string>
+    <string name="aikit_skills_empty">Пока ничего нет. Здесь ассистент записывает, как выполнять повторяющиеся задачи.</string>
+    <string name="aikit_library_delete_q">Удалить вместе со всеми версиями?</string>
+    <string name="aikit_tool_memory">Память</string>
+    <string name="aikit_tool_skills">Навыки</string>
+    <string name="aikit_tool_knowledge">Справочные тексты</string>
+    <string name="aikit_tool_chats">Прошлые диалоги</string>
+    <string name="aikit_tool_artifacts">Сохранённые результаты</string>
+    <string name="aikit_memory_about_you">О тебе</string>
+    <string name="aikit_memory_work">Рабочие заметки</string>
 </resources>

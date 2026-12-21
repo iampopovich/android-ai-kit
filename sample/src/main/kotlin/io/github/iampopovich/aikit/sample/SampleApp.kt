@@ -1,6 +1,11 @@
 package io.github.iampopovich.aikit.sample
 
 import android.app.Application
+import io.github.iampopovich.aikit.agent.Agent
+import io.github.iampopovich.aikit.agent.DomainPack
+import io.github.iampopovich.aikit.agent.Expert
+import io.github.iampopovich.aikit.agent.Knowledge
+import io.github.iampopovich.aikit.agent.Skill
 import io.github.iampopovich.aikit.context.ProfileField
 import io.github.iampopovich.aikit.context.contextSource
 import io.github.iampopovich.aikit.core.AiDescription
@@ -10,8 +15,6 @@ import io.github.iampopovich.aikit.core.AiToolException
 import io.github.iampopovich.aikit.core.KeyUse
 import io.github.iampopovich.aikit.core.LlmProviderKind
 import io.github.iampopovich.aikit.core.aiTool
-import io.github.iampopovich.aikit.memory.MemoryExchange
-import io.github.iampopovich.aikit.memory.MemoryUpdateTexts
 import io.github.iampopovich.aikit.ui.AiChatController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +55,24 @@ class SampleApp : Application() {
         "Added."
     }
 
+    private val pack = DomainPack(
+        instructions = "You help the user choose what to read. Suggest at most three books at a time.",
+        experts = listOf(
+            Expert("critic", "Critic", "quality, style and place of a book in literature", "You judge books by their text, not by their fame."),
+            Expert("librarian", "Librarian", "what to read next, order of series, reading plans", "You start from what the user has already read and their pace."),
+        ),
+        knowledge = listOf(
+            Knowledge("lengths", "Reading times", "how long it takes to read a book") {
+                "# Pages per hour\n\nAn average reader reads about 40 pages of fiction per hour.\n\n# Dense books\n\nNon-fiction takes about twice as long."
+            },
+        ),
+        skills = listOf(Skill("reading-plan", "When the user wants a plan for reading.", "1. Ask how many evenings a week they read.\n2. Count with knowledge_search.\n3. Save the plan as an artifact.")),
+        tools = listOf(addBook),
+    )
+
     lateinit var kit: AiKit
+        private set
+    lateinit var agent: Agent
         private set
     lateinit var chat: AiChatController
         private set
@@ -67,17 +87,7 @@ class SampleApp : Application() {
                 languageTag = { Locale.getDefault().toLanguageTag() },
             ),
         )
-        val gateway = kit.gateway(
-            kit.contextPlanner(
-                instructions = { "You help the user choose what to read. Suggest at most three books at a time." },
-                sources = sources,
-                profileFields = profileFields,
-                tools = { listOf(addBook) },
-            ),
-        )
-        val memory = kit.memoryUpdater(gateway, scope)
-        chat = AiChatController(gateway, kit.chatPrefs, scope, keepsConversations = true, onAnswer = { question, answer, useContext ->
-            if (useContext) memory.launch(MemoryExchange(question, answer), MemoryUpdateTexts.default(kit.languageTag(), "books the user read and what they thought of them"))
-        })
+        agent = kit.agent(pack, scope, sources, profileFields)
+        chat = AiChatController(agent.gateway, kit.chatPrefs, scope, keepsConversations = true, onAnswer = agent::onAnswer)
     }
 }

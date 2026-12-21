@@ -7,8 +7,9 @@
 
 GET  /v1/models            model catalog (401 if --key is set and the Bearer key differs)
 POST /v1/chat/completions  Markdown answer as an SSE stream or plain JSON.
-If the question contains the word "add" and the request declares tools, the first one is called with made-up
-arguments. A system prompt about long-term memory gets a short plain text.
+Words in the question make the mock call the declared tools: "add" the first tool with made-up arguments, "experts"
+all experts at once, "remember" the memory, "learn" a new skill, "save" an artifact, "lookup" the reference texts.
+Requests of experts, of the background review and of the memory update get a short plain text.
 """
 import argparse
 import json
@@ -48,19 +49,44 @@ def sample_value(schema):
     return {"integer": 412, "number": 1.5, "boolean": True, "array": [], "object": {}}.get(kind, "Dune, Frank Herbert")
 
 
+COMMANDS = {
+    "remember": ("memory", {"target": "user", "operations": [{"action": "add", "content": "Likes science fiction (mock note)"}]}),
+    "learn": ("skill_manage", {"action": "create", "name": "mock-skill", "description": "When the mock is tested.", "content": "1. Say hello.\n2. Check."}),
+    "save": ("artifact_save", {"title": "Mock plan", "content": "## Plan\n\n- first step\n- second step"}),
+    "lookup": ("knowledge_search", None),
+}
+
+
 def reply_for(request):
-    """(text, tool call or None)"""
+    """(text, tool calls)"""
     messages = request.get("messages", [])
     system = next((text_of(m) for m in messages if m.get("role") == "system"), "")
     if "long-term memory" in system:
-        return "Likes science fiction (mock memory)", None
-    tools = request.get("tools") or []
-    asked = messages and messages[-1].get("role") == "user" and "add" in text_of(messages[-1]).lower().split()
-    if tools and asked and request.get("tool_choice") != "none":
-        function = tools[0]["function"]
+        return "Likes science fiction (mock memory)", []
+    if "You look back at a conversation" in system:
+        return "done", []
+    if "Another assistant asks you" in system:
+        return "Mock view of the expert: nothing alarming.", []
+    functions = {t["function"]["name"]: t["function"] for t in request.get("tools") or []}
+    last = messages[-1] if messages else {}
+    if not functions or last.get("role") != "user" or request.get("tool_choice") == "none":
+        return ANSWER, []
+    question = text_of(last)
+    words = question.lower().split()
+
+    def made_up(function):
         properties = function.get("parameters", {}).get("properties", {})
-        return "", (function["name"], json.dumps({name: sample_value(schema) for name, schema in properties.items()}))
-    return ANSWER, None
+        return {name: sample_value(schema) for name, schema in properties.items()}
+
+    if "experts" in words:
+        return "", [(name, {"question": question}) for name in functions if name.startswith("expert_")]
+    for word, (name, args) in COMMANDS.items():
+        if word in words and name in functions:
+            return "", [(name, args or {"query": question})]
+    if "add" in words:
+        first = next(iter(functions.values()))
+        return "", [(first["name"], made_up(first))]
+    return ANSWER, []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -95,10 +121,13 @@ class Handler(BaseHTTPRequestHandler):
             Handler.seq += 1
             with open(os.path.join(self.options.log_dir, f"req_{Handler.seq:03d}.json"), "w", encoding="utf-8") as f:
                 json.dump(request, f, ensure_ascii=False, indent=1)
-        text, call = reply_for(request)
+        text, wanted = reply_for(request)
         base = {"id": "mock-1", "created": int(time.time()), "model": request.get("model", "mock-mini"), "system_fingerprint": "fp_mock"}
-        calls = [{"index": 0, "id": f"call_{time.time_ns()}", "type": "function", "function": {"name": call[0], "arguments": call[1]}}] if call else None
-        finish = "tool_calls" if call else "stop"
+        calls = [
+            {"index": i, "id": f"call_{time.time_ns()}_{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+            for i, (name, args) in enumerate(wanted)
+        ]
+        finish = "tool_calls" if calls else "stop"
         if not request.get("stream"):
             message = {"role": "assistant", "content": text or None, **({"tool_calls": calls} if calls else {})}
             return self._json(200, {**base, "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": finish}]})

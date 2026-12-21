@@ -26,15 +26,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.iampopovich.aikit.ui.AiArtifactsScreen
 import io.github.iampopovich.aikit.ui.AiChatScreen
 import io.github.iampopovich.aikit.ui.AiContextSourceList
 import io.github.iampopovich.aikit.ui.AiConversationsScreen
 import io.github.iampopovich.aikit.ui.AiMemoryScreen
 import io.github.iampopovich.aikit.ui.AiProfileList
 import io.github.iampopovich.aikit.ui.AiSettingsScreen
+import io.github.iampopovich.aikit.ui.AiSkillsScreen
 import io.github.iampopovich.aikit.ui.ChatContextOptions
+import io.github.iampopovich.aikit.ui.agentMemorySections
+import io.github.iampopovich.aikit.ui.agentToolLabels
 
-private enum class Screen { HOME, CHAT, CHATS, CONNECTION, MEMORY }
+private enum class Screen { HOME, CHAT, CHATS, CONNECTION, MEMORY, SKILLS, ARTIFACTS }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,12 +67,14 @@ private fun Content(app: SampleApp, modifier: Modifier) {
             onBack = back,
             context = ChatContextOptions.Toggle("Use my reading list", listOf("your reading list", "your reading profile", "the assistant's notes about you")),
             suggestions = listOf("What should I read next?", "Add Dune to my list"),
-            toolLabel = { if (it == "add_book") "Add a book" else it },
+            toolLabel = agentToolLabels(app.agent) { if (it == "add_book") "Add a book" else it },
             onOpenConversations = { screen = Screen.CHATS },
         )
         Screen.CHATS -> AiConversationsScreen(app.kit, app.chat, onOpen = { screen = Screen.CHAT }, onBack = back, modifier = modifier)
         Screen.CONNECTION -> AiSettingsScreen(app.kit, onBack = back, modifier = modifier)
-        Screen.MEMORY -> AiMemoryScreen(app.kit, onBack = back, modifier = modifier)
+        Screen.MEMORY -> AiMemoryScreen(app.kit, onBack = back, modifier = modifier, sections = agentMemorySections(app.agent))
+        Screen.SKILLS -> AiSkillsScreen(app.kit, onBack = back, modifier = modifier)
+        Screen.ARTIFACTS -> AiArtifactsScreen(app.kit, onBack = back, modifier = modifier)
     }
 }
 
@@ -81,6 +87,8 @@ private fun Home(app: SampleApp, modifier: Modifier, open: (Screen) -> Unit) {
         ListItem(headlineContent = { Text("Assistant") }, modifier = Modifier.clickable { open(Screen.CHAT) })
         ListItem(headlineContent = { Text("Connection") }, modifier = Modifier.clickable { open(Screen.CONNECTION) })
         ListItem(headlineContent = { Text("Memory") }, modifier = Modifier.clickable { open(Screen.MEMORY) })
+        ListItem(headlineContent = { Text("Learned skills") }, modifier = Modifier.clickable { open(Screen.SKILLS) })
+        ListItem(headlineContent = { Text("Saved results") }, modifier = Modifier.clickable { open(Screen.ARTIFACTS) })
         HorizontalDivider()
         AiProfileList(app.kit, app.profileFields)
         AiContextSourceList(app.kit, app.sources)

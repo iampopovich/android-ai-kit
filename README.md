@@ -4,9 +4,23 @@
 
 Вызвать LLM из Kotlin можно многими библиотеками. Дольше делается всё вокруг вызова: выбор провайдера, проверка ключа с понятной ошибкой, живой список моделей, шифрование, согласие на отправку данных, стриминг, история, память. `aikit` закрывает эту часть, а приложение добавляет только своё: кто такой ассистент, какие данные ему показать и что он может сделать.
 
-> Версия 0.1.0. Покрыто тестами на JVM. На телефоне ещё не проверялось. API может меняться до 1.0.
+> Версия 0.1.0. Покрыто тестами на JVM. Пример проверен на телефоне в release-сборке с сервером-заглушкой. API может меняться до 1.0.
 
 ## Что умеет
+
+**Ассистент своей области**
+- Приложение приносит `DomainPack`: инструкции, экспертов, знания, навыки и функции. Сам модуль ни про какую область не знает.
+- Эксперты: роль со своим взглядом, границами, инструментами, знаниями и заметками. На простой вопрос отвечает сам ассистент, на сложный он спрашивает нескольких сразу и сводит ответ.
+- Знания: справочные тексты, в которых модель ищет нужное.
+- Навыки: как делать задачу. Модель видит список и открывает нужный.
+- Артефакты: планы и отчёты с версиями, открываются отдельно от чата.
+
+**Обучение по ходу дела**, по образцу Hermes Agent
+- Память ограничена по размеру. Модель правит её сама: добавляет, исправляет, удаляет.
+- Удачный способ сделать задачу она записывает как навык и потом улучшает.
+- Раз в 10 ответов в фоне просматривает диалог и сохраняет полезное. Это ещё один платный запрос.
+- Ищет по прошлым диалогам.
+- Всё выученное видно пользователю, есть откат по версиям. `LearningOptions` включает подтверждение каждой записи или отключает фоновый разбор.
 
 **Подключение**
 - Мастер «провайдер → ключ → проверка → модель из живого списка». OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Mistral, Ollama и любой OpenAI-совместимый сервер.
@@ -49,24 +63,28 @@ implementation("io.github.iampopovich:aikit")
 @Serializable
 class NewBook(@AiDescription("Title and author") val title: String, val pages: Int)
 
-val kit = AiKit.create(context, AiKitConfig(languageTag = { Locale.getDefault().toLanguageTag() }))
-
-val gateway = kit.gateway(
-    kit.contextPlanner(
-        instructions = { "You help the user choose what to read." },
-        sources = listOf(contextSource("books", "Reading list") { books.asText() }),
-        tools = {
-            listOf(aiTool<NewBook>("add_book", "Adds a book to the list.", needsApproval = true) { books.add(it); "Added." })
-        },
+val pack = DomainPack(
+    instructions = "You help the user choose what to read.",
+    experts = listOf(
+        Expert("critic", "Critic", focus = "quality and style", instructions = "You judge books by their text."),
+        Expert("librarian", "Librarian", focus = "what to read next", instructions = "You start from what the user has read."),
     ),
+    knowledge = listOf(Knowledge("lengths", "Reading times", "how long a book takes") { assetText("lengths.md") }),
+    skills = listOf(Skill("reading-plan", "When the user wants a plan.", "1. Ask how many evenings a week…")),
+    tools = listOf(aiTool<NewBook>("add_book", "Adds a book to the list.", needsApproval = true) { books.add(it); "Added." }),
 )
-val chat = AiChatController(gateway, kit.chatPrefs, appScope)
+
+val kit = AiKit.create(context, AiKitConfig(languageTag = { Locale.getDefault().toLanguageTag() }))
+val agent = kit.agent(pack, appScope, sources = listOf(contextSource("books", "Reading list") { books.asText() }))
+val chat = AiChatController(agent.gateway, kit.chatPrefs, appScope, onAnswer = agent::onAnswer)
 
 // Compose
-AiChatScreen(chat, onOpenSettings = { /* open AiSettingsScreen(kit, onBack) */ })
+AiChatScreen(chat, onOpenSettings = { /* AiSettingsScreen(kit, onBack) */ }, toolLabel = agentToolLabels(agent))
 ```
 
-`kit`, `gateway` и `chat` создаются один раз на процесс. С Hilt или Koin это три синглтона. Полный пример: [`sample`](sample/src/main/kotlin/io/github/iampopovich/aikit/sample/SampleApp.kt).
+Другие экраны: `AiMemoryScreen`, `AiSkillsScreen`, `AiArtifactsScreen`, `AiConversationsScreen`. Без пакета области можно обойтись `kit.gateway(kit.contextPlanner(...))`.
+
+`kit`, `agent` и `chat` создаются один раз на процесс. С Hilt или Koin это три синглтона. Полный пример: [`sample`](sample/src/main/kotlin/io/github/iampopovich/aikit/sample/SampleApp.kt).
 
 Что остаётся на приложении:
 - разрешение `INTERNET`: библиотека его не объявляет, чтобы офлайн-сборка осталась офлайн;
@@ -83,6 +101,7 @@ AiChatScreen(chat, onOpenSettings = { /* open AiSettingsScreen(kit, onBack) */ }
 | Части чата: шапка, сообщения, поле ввода, пустой экран, кнопки под ответом | `AiChatSlots` |
 | Список провайдеров, рекомендуемые модели | `AiKitConfig.providers`, `LlmProviderKind.openAiCompatible`, `customized` |
 | Температура, лимит ответа, поля запроса | `GenerationOptions` |
+| Выбор экспертов | `route` в `kit.agent` |
 | Сборка промпта целиком | свой `TurnPlanner` |
 | Модель на устройстве или свой бэкенд | свой `LlmEngine` |
 | Хранилища и шифрование | `AiStores` |
@@ -110,6 +129,7 @@ adb reverse tcp:8089 tcp:8089
 | Пакет | Что внутри |
 |---|---|
 | `core` | `AiKit`, провайдеры, движок, шлюз, инструменты, история, экспорт |
+| `agent` | пакет области, эксперты, знания, навыки, артефакты, обучение |
 | `context` | профиль, источники, сборка контекста |
 | `memory` | память с версиями, обновление после ответа, бюджет запроса |
 | `ui` | экраны и `AiChatController` |

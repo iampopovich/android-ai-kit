@@ -78,8 +78,14 @@ public interface MemoryStore {
     /** All documents with their versions (newest first), for the host's export. */
     public suspend fun all(): Map<String, List<MemoryVersion>>
 
+    /** [all] as a flow, for lists. */
+    public fun documents(): Flow<Map<String, List<MemoryVersion>>> = versions().map { all() }
+
     public companion object {
         public const val MAIN: String = "main"
+
+        /** What the assistant noted about the user, apart from its working notes in [MAIN]. */
+        public const val USER: String = "user"
         /** Older versions beyond this are dropped. */
         public const val MAX_VERSIONS: Int = 30
     }

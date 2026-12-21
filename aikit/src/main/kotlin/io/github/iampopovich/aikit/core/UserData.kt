@@ -13,6 +13,8 @@ public data class UserData(
     val profile: Map<String, String> = emptyMap(),
     val memory: Map<String, List<MemoryVersion>> = emptyMap(),
     val conversations: List<ConversationRecord> = emptyList(),
+    val skills: Map<String, List<MemoryVersion>> = emptyMap(),
+    val artifacts: Map<String, List<MemoryVersion>> = emptyMap(),
     val version: Int = VERSION,
 ) {
     public fun toJson(): String = json.encodeToString(serializer(), this)

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -54,9 +56,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -168,12 +172,7 @@ public fun AiChatScreen(
         }
     }
     val listState = rememberLazyListState()
-    val lastLength = state.messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(state.messages.size, lastLength, state.error, state.streaming) {
-        val count = listState.layoutInfo.totalItemsCount
-        // A large offset is clamped to the end: the bottom of the growing answer stays visible.
-        if (count > 0) listState.scrollToItem(count - 1, Int.MAX_VALUE)
-    }
+    KeepAtEnd(listState, state.messages.size)
     Column(modifier.fillMaxSize().imePadding()) {
         if (slots.topBar != null) slots.topBar.invoke()
         else ChatTopRow(title, state, controller, onOpenSettings, onBack, onOpenConversations)
@@ -226,6 +225,28 @@ public fun AiChatScreen(
             )
             if (slots.composer != null) slots.composer.invoke(composer)
             else ChatComposer(composer, Modifier.padding(top = 4.dp, bottom = 12.dp))
+        }
+    }
+}
+
+/**
+ * Keeps the end of the growing answer in view. It follows the layout, not the text: Markdown gets its height later
+ * than the text arrives. The user scrolls up = it lets go, until the user is back at the end or asks something.
+ */
+@Composable
+private fun KeepAtEnd(list: LazyListState, messages: Int) {
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(messages) { follow = true }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { !list.canScrollForward && !list.isScrollInProgress }.collect { atEnd -> if (atEnd) follow = true }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { if (follow && list.canScrollForward) list.layoutInfo else null }.collect { layout ->
+            // A large offset is clamped to the end of the last item.
+            if (layout != null) list.scrollToItem(layout.totalItemsCount - 1, Int.MAX_VALUE)
         }
     }
 }

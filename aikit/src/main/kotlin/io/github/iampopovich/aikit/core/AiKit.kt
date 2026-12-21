@@ -3,6 +3,11 @@ package io.github.iampopovich.aikit.core
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.github.iampopovich.aikit.agent.Agent
+import io.github.iampopovich.aikit.agent.ArtifactLibrary
+import io.github.iampopovich.aikit.agent.DomainPack
+import io.github.iampopovich.aikit.agent.LearningOptions
+import io.github.iampopovich.aikit.agent.SkillLibrary
 import io.github.iampopovich.aikit.context.ContextPlanner
 import io.github.iampopovich.aikit.context.ContextSource
 import io.github.iampopovich.aikit.context.FileProfileStore
@@ -15,8 +20,10 @@ import io.github.iampopovich.aikit.memory.MemoryStore
 import io.github.iampopovich.aikit.memory.MemoryUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import java.io.File
 import java.security.MessageDigest
 
@@ -38,6 +45,8 @@ public data class AiStorage(
     val memoryDirectory: String = "ai_memory",
     /** Directory under filesDir for the user's profile. */
     val profileDirectory: String = "ai_profile",
+    /** Directory under filesDir for learned skills and artifacts. */
+    val agentDirectory: String = "ai_agent",
     /**
      * Encrypt dialogs, memory and profile with a Keystore key. Files written before are still read. Such files
      * are useless in a system backup: the key stays on the phone. For a move use [AiKit.exportUserData].
@@ -55,6 +64,7 @@ public data class AiStorage(
             keystoreAlias = keystoreAlias + suffix,
             memoryDirectory = memoryDirectory + suffix,
             profileDirectory = profileDirectory + suffix,
+            agentDirectory = agentDirectory + suffix,
         )
     }
 }
@@ -64,6 +74,9 @@ public data class AiStores(
     val history: ChatHistoryStore? = null,
     val memory: MemoryStore? = null,
     val profile: ProfileStore? = null,
+    /** Versioned texts like the memory, one document per skill or artifact. */
+    val skills: MemoryStore? = null,
+    val artifacts: MemoryStore? = null,
     /** Encrypts the API key (and the files with [AiStorage.encryptFiles]); null = AES-GCM with a Keystore key. */
     val cipher: SecretCipher? = null,
 )
@@ -97,6 +110,12 @@ public class AiKit private constructor(
     public val memory: MemoryStore,
     /** What the user told about themselves: written only by the user. */
     public val profile: ProfileStore,
+    /** Skills an [Agent] learned on this device. */
+    public val skills: SkillLibrary,
+    /** Results an [Agent] saved for the user. */
+    public val artifacts: ArtifactLibrary,
+    /** Answers since the last review; on disk, because a phone app rarely lives for ten answers. */
+    internal val answersFile: TextFile,
     private val scope: CoroutineScope,
 ) : AutoCloseable {
     /** The memory goes only to a provider with the user's data consent. */
@@ -139,6 +158,35 @@ public class AiKit private constructor(
         profile, memory, chatPrefs, instructions, profileFields, sources, tools, budgetTokens, sourceTimeoutMillis, options, note,
     )
 
+    /**
+     * An assistant with experts, knowledge and skills of [pack] that learns from use. [route] = the app's own choice of
+     * experts for a question: null leaves it to the model, one id lets that expert answer directly, several ids are all
+     * asked. [toolCalls] = false for models that cannot call tools: the data, passages of the knowledge and the views of
+     * the experts then go into the prompt, and nothing is learned. The other parameters are those of [contextPlanner].
+     */
+    public fun agent(
+        pack: DomainPack,
+        scope: CoroutineScope,
+        sources: List<ContextSource> = emptyList(),
+        profileFields: List<ProfileField> = emptyList(),
+        learning: LearningOptions = LearningOptions(),
+        engine: LlmEngine? = null,
+        toolCalls: Boolean = true,
+        budgetTokens: Int = 32_000,
+        options: GenerationOptions? = null,
+        note: (AssembledContext) -> String? = { null },
+        route: suspend (TurnInput) -> List<String>? = { null },
+    ): Agent = Agent(this, pack, engine ?: KoogEngine(settings, config.timeouts), scope, learning, options ?: config.options, toolCalls, route) { instructions, own, tools ->
+        contextPlanner(instructions, own + sources, profileFields, tools, budgetTokens, options = options, note = note)
+    }
+
+    /** A running review would write again what [deleteUserData] has just deleted. */
+    @Volatile private var review: Job? = null
+
+    internal fun track(job: Job) {
+        review = job
+    }
+
     /** The library's own system prompt without host data. */
     public fun genericSystemPrompt(tag: String = config.languageTag()): String =
         PromptLanguage.answerLine(tag) + "\nYou are a helpful assistant. Answer briefly and to the point; use Markdown for structure when it helps."
@@ -146,18 +194,24 @@ public class AiKit private constructor(
     /** Current language tag (for host-built prompts). */
     public fun languageTag(): String = config.languageTag()
 
-    /** Profile, memory and dialogs; never the API key. Write [UserData.toJson] where the user chooses. */
-    public suspend fun exportUserData(): UserData = UserData(profile.current(), memory.all(), history.all())
+    /** Profile, memory, dialogs, skills and artifacts; never the API key. Write [UserData.toJson] where the user chooses. */
+    public suspend fun exportUserData(): UserData = UserData(profile.current(), memory.all(), history.all(), skills.store.all(), artifacts.store.all())
 
-    /** Replaces the profile, the memory and all dialogs. Parse with [UserData.fromJson] first: a bad file changes nothing. */
+    /** Replaces everything [exportUserData] returns. Parse with [UserData.fromJson] first: a bad file changes nothing. */
     public suspend fun importUserData(data: UserData) {
+        review?.cancelAndJoin()
+        skills.store.replaceAll(data.skills)
+        artifacts.store.replaceAll(data.artifacts)
         history.replaceAll(data.conversations)
         memory.replaceAll(data.memory)
         profile.replaceAll(data.profile)
     }
 
-    /** "Forget me": dialogs, memory, profile, consents and chat preferences. The connection stays ([LlmSettingsStore.clear]). */
+    /** "Forget me": dialogs, memory, profile, skills, artifacts, consents and chat preferences. The connection stays ([LlmSettingsStore.clear]). */
     public suspend fun deleteUserData() {
+        review?.cancelAndJoin()
+        skills.store.clearAll()
+        artifacts.store.clearAll()
         history.deleteAll()
         memory.clearAll()
         profile.clear()
@@ -186,6 +240,9 @@ public class AiKit private constructor(
                 history = config.stores.history ?: FileChatHistory(File(app.filesDir, s.chatDirectory), files),
                 memory = config.stores.memory ?: FileMemoryStore(File(File(app.filesDir, s.memoryDirectory), "memory.json"), cipher = files),
                 profile = config.stores.profile ?: FileProfileStore(File(File(app.filesDir, s.profileDirectory), "profile.json"), files),
+                skills = SkillLibrary(config.stores.skills ?: FileMemoryStore(File(File(app.filesDir, s.agentDirectory), "skills.json"), cipher = files)),
+                artifacts = ArtifactLibrary(config.stores.artifacts ?: FileMemoryStore(File(File(app.filesDir, s.agentDirectory), "artifacts.json"), cipher = files)),
+                answersFile = TextFile(File(File(app.filesDir, s.agentDirectory), "answers.txt")),
                 scope = scope,
             )
         }

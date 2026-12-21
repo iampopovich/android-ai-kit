@@ -29,6 +29,12 @@ public interface AiTool {
      */
     public val usesUserData: Boolean get() = true
 
+    /** Several calls of one round may run at the same time. Only for tools that change nothing in the app. */
+    public val parallel: Boolean get() = false
+
+    /** Time limit of one call; null = [ToolLimits.callTimeoutMillis]. */
+    public val timeoutMillis: Long? get() = null
+
     /** Result for the model, text or compact JSON. Throw [AiToolException] to tell the model what went wrong. */
     public suspend fun call(args: JsonObject): String
 }

@@ -149,4 +149,16 @@
     <string name="aikit_sources_section">Data the assistant may use</string>
     <string name="aikit_memory_add">Add a note</string>
     <string name="aikit_memory_edit">Edit the note</string>
+    <string name="aikit_artifacts_title">Saved results</string>
+    <string name="aikit_artifacts_empty">Nothing saved yet. The assistant puts plans and reports here.</string>
+    <string name="aikit_skills_title">What the assistant learned to do</string>
+    <string name="aikit_skills_empty">Nothing yet. The assistant notes here how to do recurring tasks for you.</string>
+    <string name="aikit_library_delete_q">Delete it with all versions?</string>
+    <string name="aikit_tool_memory">Memory</string>
+    <string name="aikit_tool_skills">Skills</string>
+    <string name="aikit_tool_knowledge">Reference texts</string>
+    <string name="aikit_tool_chats">Earlier chats</string>
+    <string name="aikit_tool_artifacts">Saved results</string>
+    <string name="aikit_memory_about_you">About you</string>
+    <string name="aikit_memory_work">Working notes</string>
 </resources>
