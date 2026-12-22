@@ -17,6 +17,8 @@ public class DomainPack(
     public val tools: List<AiTool> = emptyList(),
     /** What is worth remembering in this area, added to the kit's own rules of learning. */
     public val remember: String = "",
+    /** Rules for the assistant and for every expert alike: safety, how to treat the data. */
+    public val rules: String = "",
 ) {
     init {
         unique("expert", experts.map { it.id })
@@ -33,6 +35,16 @@ public class DomainPack(
         require(ids.toSet().size == ids.size) { "every $what of a pack needs its own id" }
     }
 }
+
+/** The app's decision about one question. */
+public class Route(
+    /** Ids of the experts: null = the model chooses, one answers directly, several are all asked, none = the assistant alone. */
+    public val experts: List<String>? = null,
+    /** Added to the instructions of the assistant and of the asked experts, e.g. the period the question is about. */
+    public val forAll: String = "",
+    /** Added to the instructions of whoever answers the user, e.g. the form of the answer. */
+    public val forAnswer: String = "",
+)
 
 /** A role with its own view, tools, knowledge and notes. [id] names its notes on disk: never rename it. */
 public class Expert(

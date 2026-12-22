@@ -161,4 +161,8 @@
     <string name="aikit_tool_artifacts">Saved results</string>
     <string name="aikit_memory_about_you">About you</string>
     <string name="aikit_memory_work">Working notes</string>
+    <string name="aikit_on_device_note">The model runs on this phone: no internet needed, but it is slower and makes more mistakes than cloud models. Check its advice.</string>
+    <string name="aikit_expert_notes_show">What the experts said (%1$d)</string>
+    <string name="aikit_expert_notes_hide">Hide what the experts said</string>
+    <string name="aikit_err_on_device">The model on the phone did not answer: %1$s</string>
 </resources>

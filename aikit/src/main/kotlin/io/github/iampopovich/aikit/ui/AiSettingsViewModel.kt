@@ -148,7 +148,7 @@ internal class AiSettingsViewModel(
         }
     }
 
-    fun save() {
+    fun save(onSaved: () -> Unit = {}) {
         val s = _state.value
         if (!s.canSave) return
         _state.update { it.copy(busy = true) }
@@ -159,6 +159,7 @@ internal class AiSettingsViewModel(
             store.save(s.provider, s.model, url, s.apiKey)
             val saved = store.settings.first()?.let { SavedConfig(it.provider, it.model, it.baseUrl, it.hasKey) }
             _state.update { it.copy(saved = saved, editing = false, apiKey = "", busy = false) }
+            onSaved()
         }
     }
 

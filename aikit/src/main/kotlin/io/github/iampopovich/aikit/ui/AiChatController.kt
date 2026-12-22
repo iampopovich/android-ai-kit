@@ -52,8 +52,8 @@ public data class AiChatState(
     val canRetry: Boolean get() = error != null && (error as? LlmException)?.problem != LlmProblem.NotConfigured
 }
 
-/** One tool call of the current answer; [ok] = null while it runs. */
-public data class ToolCallState(val callId: String, val toolName: String, val ok: Boolean? = null)
+/** One tool call of the current answer; [ok] = null while it runs; [text] = a result the user may read (an expert's view). */
+public data class ToolCallState(val callId: String, val toolName: String, val ok: Boolean? = null, val text: String? = null)
 
 /**
  * Chat state holder that the host keeps for the whole process (a DI singleton), so a streaming answer survives
@@ -189,7 +189,7 @@ public class AiChatController(
                         is ChatEvent.Reasoning -> _state.update { it.copy(reasoning = it.reasoning + event.delta) }
                         is ChatEvent.ToolCall -> _state.update { it.copy(toolCalls = it.toolCalls + ToolCallState(event.call.id, event.call.toolName)) }
                         is ChatEvent.ToolDone -> _state.update { s ->
-                            s.copy(toolCalls = s.toolCalls.map { if (it.callId == event.callId) it.copy(ok = event.ok) else it }, status = null)
+                            s.copy(toolCalls = s.toolCalls.map { if (it.callId == event.callId) it.copy(ok = event.ok, text = event.text) else it }, status = null)
                         }
                         is ChatEvent.Usage -> Unit
                         is ChatEvent.Note -> _state.update { it.copy(notes = it.notes + (it.messages.lastIndex to event.text)) }

@@ -163,4 +163,8 @@
     <string name="aikit_tool_artifacts">Сохранённые результаты</string>
     <string name="aikit_memory_about_you">О тебе</string>
     <string name="aikit_memory_work">Рабочие заметки</string>
+    <string name="aikit_on_device_note">Модель работает на телефоне: интернет не нужен, но отвечает медленнее и ошибается чаще облачных. Перепроверяй её советы.</string>
+    <string name="aikit_expert_notes_show">Что сказали эксперты (%1$d)</string>
+    <string name="aikit_expert_notes_hide">Скрыть мнения экспертов</string>
+    <string name="aikit_err_on_device">Модель на телефоне не ответила: %1$s</string>
 </resources>

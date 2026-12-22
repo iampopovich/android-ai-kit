@@ -32,6 +32,9 @@ public interface AiTool {
     /** Several calls of one round may run at the same time. Only for tools that change nothing in the app. */
     public val parallel: Boolean get() = false
 
+    /** The result is a text worth reading for the user too: the chat offers it under the answer. */
+    public val showsResult: Boolean get() = false
+
     /** Time limit of one call; null = [ToolLimits.callTimeoutMillis]. */
     public val timeoutMillis: Long? get() = null
 

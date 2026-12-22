@@ -56,7 +56,8 @@ dependencies {
     implementation(libs.koog.deepseek)
     implementation(libs.koog.mistral)
     implementation(libs.koog.ollama)
-    implementation(libs.androidx.datastore.preferences)
+    // DataMigration is part of the API (AiStores).
+    api(libs.androidx.datastore.preferences)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

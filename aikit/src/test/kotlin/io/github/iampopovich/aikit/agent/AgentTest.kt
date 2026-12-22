@@ -5,6 +5,7 @@ import io.github.iampopovich.aikit.core.AiKit
 import io.github.iampopovich.aikit.core.AiKitConfig
 import io.github.iampopovich.aikit.core.AiStores
 import io.github.iampopovich.aikit.core.ChatEvent
+import io.github.iampopovich.aikit.core.EngineLimits
 import io.github.iampopovich.aikit.core.LlmChunk
 import io.github.iampopovich.aikit.core.LlmEngine
 import io.github.iampopovich.aikit.core.LlmRequest
@@ -59,9 +60,10 @@ class AgentTest {
     }
 
     /** Answers by looking at the request, unlike a fixed list of rounds: experts run at the same time. */
-    private class Engine(val reply: suspend (LlmRequest) -> Flow<LlmChunk>) : LlmEngine {
+    private class Engine(val limits: EngineLimits = EngineLimits(), val reply: suspend (LlmRequest) -> Flow<LlmChunk>) : LlmEngine {
         val requests: MutableList<LlmRequest> = Collections.synchronizedList(mutableListOf())
         override suspend fun provider() = ProviderInfo("P", "Provider", "m")
+        override suspend fun limits() = limits
         override fun stream(request: LlmRequest): Flow<LlmChunk> = flow {
             requests += request
             emitAll(reply(request))
@@ -123,12 +125,26 @@ class AgentTest {
     @Test
     fun `the app may choose the expert, one expert answers directly`() = runBlocking {
         val engine = once()
-        val agent = kit.agent(garden, scope, engine = Engine { engine.requests += it; flowOf(text("a")) }, route = { listOf("soil") })
+        val agent = kit.agent(garden, scope, engine = Engine { engine.requests += it; flowOf(text("a")) }, route = { Route(listOf("soil")) })
         ask(agent)
         val r = engine.requests.single()
         assertTrue("In this answer you are Soil expert." in r.system)
         assertTrue(r.toolNames.none { it.startsWith("expert_") })
         assertTrue("Soil guide" in r.system && "Insect guide" !in r.system)
+    }
+
+    @Test
+    fun `the task of the app and the common rules reach the experts, the form of the answer does not`() = runBlocking {
+        val engine = once(call("expert_soil", """{"question":"Why yellow?"}"""))
+        val pack = DomainPack("You advise on gardening.", experts = garden.experts.map { Expert(it.id, it.title, it.focus, it.instructions) }, rules = "Never invent numbers.")
+        val events = kit.agent(pack, scope, engine = engine, route = { Route(listOf("soil", "pests"), forAll = "Period: 30 days.", forAnswer = "Answer as a list.") })
+            .gateway.chat("d", "Why are the leaves yellow?", false).toList()
+        val main = engine.requests.first { "You advise on gardening." in it.system && "You are Soil expert" !in it.system }.system
+        val soil = engine.requests.first { "You are Soil expert" in it.system }.system
+        listOf("Never invent numbers.", "Period: 30 days.").forEach { assertTrue(it, it in main && it in soil) }
+        assertTrue("Answer as a list." in main && "Answer as a list." !in soil)
+        // The chat can show what the expert said; other tools keep their raw results to themselves.
+        assertTrue(events.filterIsInstance<ChatEvent.ToolDone>().single().text.orEmpty().isNotBlank())
     }
 
     @Test
@@ -269,8 +285,8 @@ class AgentTest {
 
     @Test
     fun `a model without tools gets passages and views in the prompt`() = runBlocking {
-        val engine = Engine { flowOf(text("a")) }
-        ask(kit.agent(garden, scope, engine = engine, toolCalls = false), "How long does clay hold water?")
+        val engine = Engine(EngineLimits(toolCalls = false, contextTokens = 4_000)) { flowOf(text("a")) }
+        ask(kit.agent(garden, scope, engine = engine), "How long does clay hold water?")
         val r = engine.requests.single()
         assertTrue(r.tools.isEmpty())
         assertTrue(r.system, "Clay holds water" in r.system && "- Soil expert: soil" in r.system && "skill_open" !in r.system && "expert_soil" !in r.system)

@@ -68,6 +68,8 @@ public class ContextPlanner internal constructor(
     private val sourceTimeoutMillis: Long,
     private val options: GenerationOptions?,
     private val note: (AssembledContext) -> String?,
+    /** The context is so small that the host's data matters more than the notes: they may be dropped. */
+    private val small: Boolean = false,
 ) : TurnPlanner {
     init {
         require(sources.map { it.id }.toSet().size == sources.size) { "context sources must have different ids" }
@@ -99,7 +101,7 @@ public class ContextPlanner internal constructor(
         }
         return listOf(
             ContextSection("profile", heading("What the user told about themselves"), about, droppable = false),
-            ContextSection("memory", heading("What you remember from earlier chats"), memory.current()?.text.orEmpty(), droppable = false),
+            ContextSection("memory", heading("What you remember from earlier chats"), memory.current()?.text.orEmpty(), priority = -1, droppable = small),
         ).plus(live).filter { it.text.isNotBlank() }
     }
 

@@ -67,33 +67,44 @@ import java.util.Locale
 /**
  * Connection settings: the wizard (provider -> key/URL -> check -> model from the live list) or, once saved,
  * a summary card with Change / Delete key, plus revoking data-sharing consents. No navigation or DI inside.
+ *
+ * [header] = the host's own part above both (a model on the phone), [footer] = below the summary (links to the memory).
+ * [onSaved] is called when the user has connected a provider. [onBack] = null: the host draws its own way back.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-public fun AiSettingsScreen(kit: AiKit, onBack: () -> Unit, modifier: Modifier = Modifier) {
+public fun AiSettingsScreen(
+    kit: AiKit,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onSaved: () -> Unit = {},
+    header: @Composable () -> Unit = {},
+    footer: @Composable () -> Unit = {},
+) {
     val viewModel = viewModel { AiSettingsViewModel(kit.settings, kit.checker, kit.chatPrefs, kit.config.providers) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     Column(modifier.fillMaxSize()) {
         androidx.compose.material3.TopAppBar(
             title = { Text(stringResource(R.string.aikit_settings_title)) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.aikit_back)) } },
+            navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.aikit_back)) } },
             // The host's Scaffold pads for the status bar.
             windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         )
         if (!state.loaded) return@Column
         if (!state.editing && state.saved != null) {
-            SavedSummary(kit, state, viewModel)
+            SavedSummary(kit, state, viewModel, header, footer)
         } else {
-            Wizard(state, viewModel, Modifier.weight(1f))
+            Wizard(state, viewModel, Modifier.weight(1f), header, onSaved)
         }
     }
 }
 
 @Composable
-private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsViewModel) {
+private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsViewModel, header: @Composable () -> Unit, footer: @Composable () -> Unit) {
     val saved = state.saved ?: return
     var confirmReset by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        header()
         val key = stringResource(
             when {
                 !saved.provider.usesKey -> R.string.aikit_key_none
@@ -127,6 +138,7 @@ private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsVie
         )
         HorizontalDivider()
         AiConsentList(kit)
+        footer()
     }
     if (confirmReset) {
         AlertDialog(
@@ -139,9 +151,10 @@ private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsVie
 }
 
 @Composable
-private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: Modifier) {
+private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: Modifier, header: @Composable () -> Unit, onSaved: () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+            item { header() }
             item { ProviderStep(state.providers, state.provider, vm::selectProvider) }
             item { ConnectionStep(state, vm) }
             item { StepTitle(stringResource(R.string.aikit_step_model), enabled = state.modelStepEnabled) }
@@ -182,7 +195,7 @@ private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: 
                 }
             }
         }
-        BottomBar(state, vm)
+        BottomBar(state, vm, onSaved)
     }
 }
 
@@ -318,7 +331,7 @@ private fun contextLabel(tokens: Long): String = when {
 }
 
 @Composable
-private fun BottomBar(state: AiSettingsUiState, vm: AiSettingsViewModel) {
+private fun BottomBar(state: AiSettingsUiState, vm: AiSettingsViewModel, onSaved: () -> Unit) {
     Surface(tonalElevation = 3.dp) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -334,7 +347,7 @@ private fun BottomBar(state: AiSettingsUiState, vm: AiSettingsViewModel) {
                 modifier = Modifier.weight(1f),
             )
             if (state.saved != null) TextButton(onClick = vm::cancelEdit) { Text(stringResource(R.string.aikit_cancel)) }
-            Button(onClick = vm::save, enabled = state.canSave) { Text(stringResource(R.string.aikit_save)) }
+            Button(onClick = { vm.save(onSaved) }, enabled = state.canSave) { Text(stringResource(R.string.aikit_save)) }
         }
     }
 }

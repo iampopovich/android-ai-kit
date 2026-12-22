@@ -45,6 +45,7 @@ internal object AiTexts {
             is LlmProblem.ServerDown -> UiText.Res(R.string.aikit_err_server, listOf(p.status))
             is LlmProblem.Rejected -> UiText.Res(R.string.aikit_err_rejected, listOf(p.status))
             LlmProblem.Network -> UiText.Res(R.string.aikit_err_network)
+            is LlmProblem.OnDevice -> UiText.Res(R.string.aikit_err_on_device, listOf(p.detail))
             LlmProblem.EmptyAnswer -> UiText.Res(R.string.aikit_err_empty_answer)
             is LlmProblem.BadStructuredAnswer -> UiText.Res(R.string.aikit_err_bad_structured)
             is LlmProblem.Other -> UiText.Res(R.string.aikit_err_other, listOf(p.detail))

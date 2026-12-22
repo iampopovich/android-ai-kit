@@ -60,17 +60,22 @@ internal class ToolLoop(private val engine: LlmEngine, private val limits: ToolL
                 emit(ChatEvent.Status(ChatStatus.RunningTool(together.first().toolName)))
                 coroutineScope { together.map { c -> async { c to call(c, tools, approver) } }.awaitAll() }.forEach { (c, result) ->
                     results[c] = result
-                    emit(ChatEvent.ToolDone(c.id, c.toolName, !result.isError))
+                    emit(done(c, result, tools))
                 }
             }
             oneByOne.forEach { c ->
                 emit(ChatEvent.ToolCall(c))
                 emit(ChatEvent.Status(ChatStatus.RunningTool(c.toolName)))
-                results[c] = call(c, tools, approver).also { emit(ChatEvent.ToolDone(c.id, c.toolName, !it.isError)) }
+                results[c] = call(c, tools, approver).also { emit(done(c, it, tools)) }
             }
             turns += LlmTurn.ToolResults(calls.map(results::getValue))
         }
     }
+
+    private fun done(call: ToolCallRequest, result: ToolResult, tools: List<AiTool>) = ChatEvent.ToolDone(
+        call.id, call.toolName, !result.isError,
+        result.text.takeIf { !result.isError && tools.any { it.name == call.toolName && it.showsResult } },
+    )
 
     /** Never throws except on cancellation: the model gets the failure as a result and can answer without the tool. */
     private suspend fun call(call: ToolCallRequest, tools: List<AiTool>, approver: ToolApprover): ToolResult {

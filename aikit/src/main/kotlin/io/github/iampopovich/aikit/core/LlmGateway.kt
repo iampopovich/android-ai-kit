@@ -14,8 +14,8 @@ public sealed interface ChatEvent {
     /** The model called a host tool (before it runs). */
     public data class ToolCall(val call: ToolCallRequest) : ChatEvent
 
-    /** The tool finished; [ok] = false: it failed or the user refused the call. */
-    public data class ToolDone(val callId: String, val toolName: String, val ok: Boolean) : ChatEvent
+    /** The tool finished; [ok] = false: it failed or the user refused the call. [text] = the result of a tool with [AiTool.showsResult]. */
+    public data class ToolDone(val callId: String, val toolName: String, val ok: Boolean, val text: String? = null) : ChatEvent
 
     /** Thinking text of a reasoning model; not part of the answer and not saved. */
     public data class Reasoning(val delta: String) : ChatEvent
@@ -129,6 +129,8 @@ public sealed interface LlmProblem {
     public data class Rejected(val status: Int) : LlmProblem
     /** No connection to the AI server. */
     public data object Network : LlmProblem
+    /** A model on the phone did not load or did not answer; [detail] is a technical reason. */
+    public data class OnDevice(val detail: String) : LlmProblem
     /** The model finished without a single word. */
     public data object EmptyAnswer : LlmProblem
     /** [structured] got no valid JSON even after the retry. */

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -190,6 +191,14 @@ public fun AiChatScreen(
                     Switch(checked = state.useContext, onCheckedChange = null, enabled = !state.streaming)
                 }
             }
+            if (state.provider?.onDevice == true) {
+                Text(
+                    stringResource(R.string.aikit_on_device_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.loaded && state.messages.isEmpty() && state.error == null) {
                     item { EmptyChat(state, toggle, suggestions, slots, onSuggestion = { input = it }) }
@@ -329,6 +338,7 @@ private fun Answer(index: Int, message: ChatMessage, state: AiChatState, slots: 
         if (last && !running && state.toolCalls.isNotEmpty()) {
             val names = state.toolCalls.map { toolLabel(it.toolName) }.distinct().joinToString()
             Text(stringResource(R.string.aikit_tools_used, names), style = MaterialTheme.typography.labelMedium, color = secondary)
+            ToolTexts(state.toolCalls.filter { it.text != null }, toolLabel)
         }
         if (state.stoppedIndex == index) {
             Text(stringResource(R.string.aikit_answer_stopped), style = MaterialTheme.typography.labelMedium, color = secondary)
@@ -347,6 +357,28 @@ private fun Answer(index: Int, message: ChatMessage, state: AiChatState, slots: 
                     }
                 }
                 slots.answerActions?.invoke(this, message)
+            }
+        }
+    }
+}
+
+/** What the experts said, folded: the answer above already sums it up. */
+@Composable
+private fun ToolTexts(calls: List<ToolCallState>, toolLabel: (String) -> String) {
+    if (calls.isEmpty()) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) {
+        Text(if (open) stringResource(R.string.aikit_expert_notes_hide) else stringResource(R.string.aikit_expert_notes_show, calls.size))
+    }
+    if (open) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            calls.forEach { call ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(toolLabel(call.toolName), style = MaterialTheme.typography.titleSmall)
+                        AiMarkdown(call.text.orEmpty())
+                    }
+                }
             }
         }
     }

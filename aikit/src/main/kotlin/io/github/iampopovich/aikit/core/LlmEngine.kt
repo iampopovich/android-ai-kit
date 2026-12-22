@@ -40,6 +40,9 @@ public sealed interface LlmChunk {
     public data class Carry(val value: Any) : LlmChunk
 }
 
+/** What a model can do. [contextTokens] = its whole context when that is small (a model on the phone); null = plenty. */
+public data class EngineLimits(val toolCalls: Boolean = true, val contextTokens: Int? = null)
+
 /**
  * What talks to a model. The default engine uses the provider the user connected in the wizard. Pass your own to
  * [AiKit.gateway] for an on-device model or your backend: chat, tools, history, memory and UI work unchanged.
@@ -47,6 +50,9 @@ public sealed interface LlmChunk {
 public interface LlmEngine {
     /** Where requests go; null = not configured. Set [ProviderInfo.onDevice] when the data never leaves the phone. */
     public suspend fun provider(): ProviderInfo?
+
+    /** Asked on every question: the user may switch between a cloud model and one on the phone. */
+    public suspend fun limits(): EngineLimits = EngineLimits()
 
     /** One model answer. Failures are thrown from the flow as [LlmException]. */
     public fun stream(request: LlmRequest): Flow<LlmChunk>

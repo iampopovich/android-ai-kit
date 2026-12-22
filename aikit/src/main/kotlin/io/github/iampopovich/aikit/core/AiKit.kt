@@ -7,6 +7,7 @@ import io.github.iampopovich.aikit.agent.Agent
 import io.github.iampopovich.aikit.agent.ArtifactLibrary
 import io.github.iampopovich.aikit.agent.DomainPack
 import io.github.iampopovich.aikit.agent.LearningOptions
+import io.github.iampopovich.aikit.agent.Route
 import io.github.iampopovich.aikit.agent.SkillLibrary
 import io.github.iampopovich.aikit.context.ContextPlanner
 import io.github.iampopovich.aikit.context.ContextSource
@@ -22,6 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import androidx.datastore.core.DataMigration
+import androidx.datastore.preferences.core.Preferences
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import java.io.File
@@ -79,6 +82,9 @@ public data class AiStores(
     val artifacts: MemoryStore? = null,
     /** Encrypts the API key (and the files with [AiStorage.encryptFiles]); null = AES-GCM with a Keystore key. */
     val cipher: SecretCipher? = null,
+    /** For an app that had its own assistant: bring its saved connection and chat settings to the names of the kit. */
+    val settingsMigrations: List<DataMigration<Preferences>> = emptyList(),
+    val chatPrefsMigrations: List<DataMigration<Preferences>> = emptyList(),
 )
 
 public data class AiKitConfig(
@@ -118,6 +124,9 @@ public class AiKit private constructor(
     internal val answersFile: TextFile,
     private val scope: CoroutineScope,
 ) : AutoCloseable {
+    /** The provider the user connected in the wizard. Wrap it to switch to another engine, e.g. a model on the phone. */
+    public val engine: LlmEngine = KoogEngine(settings, config.timeouts)
+
     /** The memory goes only to a provider with the user's data consent. */
     public val memoryGate: MemoryConsentGate = MemoryConsentGate(chatPrefs)
 
@@ -137,7 +146,7 @@ public class AiKit private constructor(
         planner: TurnPlanner = TurnPlanner { TurnPlan.Direct(genericSystemPrompt(it.languageTag)) },
         engine: LlmEngine? = null,
     ): LlmGateway = DefaultLlmGateway(
-        engine ?: KoogEngine(settings, config.timeouts), history, planner, config.languageTag, config.options, config.toolLimits, config.historyWindow,
+        engine ?: this.engine, history, planner, config.languageTag, config.options, config.toolLimits, config.historyWindow,
     )
 
     /**
@@ -159,10 +168,10 @@ public class AiKit private constructor(
     )
 
     /**
-     * An assistant with experts, knowledge and skills of [pack] that learns from use. [route] = the app's own choice of
-     * experts for a question: null leaves it to the model, one id lets that expert answer directly, several ids are all
-     * asked. [toolCalls] = false for models that cannot call tools: the data, passages of the knowledge and the views of
-     * the experts then go into the prompt, and nothing is learned. The other parameters are those of [contextPlanner].
+     * An assistant with experts, knowledge and skills of [pack] that learns from use. [route] = the app's own decision
+     * about a question, null = the model chooses the experts. With an engine that cannot call tools
+     * ([EngineLimits.toolCalls]) the data, passages of the knowledge and the views of the experts go into the prompt,
+     * and nothing is learned. The other parameters are those of [contextPlanner].
      */
     public fun agent(
         pack: DomainPack,
@@ -171,12 +180,11 @@ public class AiKit private constructor(
         profileFields: List<ProfileField> = emptyList(),
         learning: LearningOptions = LearningOptions(),
         engine: LlmEngine? = null,
-        toolCalls: Boolean = true,
         budgetTokens: Int = 32_000,
         options: GenerationOptions? = null,
         note: (AssembledContext) -> String? = { null },
-        route: suspend (TurnInput) -> List<String>? = { null },
-    ): Agent = agent({ pack }, scope, sources, profileFields, learning, engine, toolCalls, budgetTokens, options, note, route)
+        route: suspend (TurnInput) -> Route? = { null },
+    ): Agent = agent({ pack }, scope, sources, profileFields, learning, engine, budgetTokens, options, note, route)
 
     /** [pack] is asked again on every use: for an app whose language changes while it runs. Keep the ids the same. */
     public fun agent(
@@ -186,13 +194,17 @@ public class AiKit private constructor(
         profileFields: List<ProfileField> = emptyList(),
         learning: LearningOptions = LearningOptions(),
         engine: LlmEngine? = null,
-        toolCalls: Boolean = true,
         budgetTokens: Int = 32_000,
         options: GenerationOptions? = null,
         note: (AssembledContext) -> String? = { null },
-        route: suspend (TurnInput) -> List<String>? = { null },
-    ): Agent = Agent(this, pack, engine ?: KoogEngine(settings, config.timeouts), scope, learning, options ?: config.options, toolCalls, route) { instructions, own, tools ->
-        contextPlanner(instructions, own + sources, profileFields, tools, budgetTokens, options = options, note = note)
+        route: suspend (TurnInput) -> Route? = { null },
+    ): Agent = Agent(this, pack, engine ?: this.engine, scope, learning, options ?: config.options, route) { instructions, own, tools, contextTokens ->
+        ContextPlanner(
+            profile, memory, chatPrefs, instructions, profileFields, own + sources, tools,
+            // A quarter of a small context is left for the answer.
+            budgetTokens = contextTokens?.let { minOf(budgetTokens, it * 3 / 4) } ?: budgetTokens,
+            sourceTimeoutMillis = 10_000, options = options, note = note, small = contextTokens != null,
+        )
     }
 
     /** A running review would write again what [deleteUserData] has just deleted. */
@@ -244,14 +256,14 @@ public class AiKit private constructor(
             val app = context.applicationContext
             val s = config.storage
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            fun preferences(name: String) = PreferenceDataStoreFactory.create(scope = scope) { app.preferencesDataStoreFile(name) }
+            fun preferences(name: String, migrations: List<DataMigration<Preferences>>) = PreferenceDataStoreFactory.create(migrations = migrations, scope = scope) { app.preferencesDataStoreFile(name) }
             val cipher = config.stores.cipher ?: KeystoreSecretCipher(s.keystoreAlias)
             val files = cipher.takeIf { s.encryptFiles }
             return AiKit(
                 config = config,
-                settings = LlmSettingsStore(preferences(s.settingsDataStore), cipher, config.providers),
+                settings = LlmSettingsStore(preferences(s.settingsDataStore, config.stores.settingsMigrations), cipher, config.providers),
                 checker = KoogConnectionChecker { kind, url, key -> KoogClients.client(kind, key, otherBaseUrl = url, timeouts = config.timeouts) },
-                chatPrefs = DataStoreChatPrefs(preferences(s.chatPrefsDataStore)),
+                chatPrefs = DataStoreChatPrefs(preferences(s.chatPrefsDataStore, config.stores.chatPrefsMigrations)),
                 history = config.stores.history ?: FileChatHistory(File(app.filesDir, s.chatDirectory), files),
                 memory = config.stores.memory ?: FileMemoryStore(File(File(app.filesDir, s.memoryDirectory), "memory.json"), cipher = files),
                 profile = config.stores.profile ?: FileProfileStore(File(File(app.filesDir, s.profileDirectory), "profile.json"), files),

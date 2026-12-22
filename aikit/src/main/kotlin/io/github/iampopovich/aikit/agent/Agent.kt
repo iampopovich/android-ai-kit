@@ -29,7 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import java.time.LocalDate
 
 /** Builds the planner for given instructions, extra sources and tools; everything else is fixed by [AiKit.agent]. */
-internal typealias PlannerFactory = (suspend (TurnInput) -> String, List<ContextSource>, suspend (TurnInput) -> List<AiTool>) -> ContextPlanner
+internal typealias PlannerFactory = (suspend (TurnInput) -> String, List<ContextSource>, suspend (TurnInput) -> List<AiTool>, contextTokens: Int?) -> ContextPlanner
 
 /**
  * An assistant with the competence of a [DomainPack] that learns while it is used: it keeps notes about the user and
@@ -44,8 +44,7 @@ public class Agent internal constructor(
     private val scope: CoroutineScope,
     private val learning: LearningOptions,
     private val options: GenerationOptions,
-    private val toolCalls: Boolean,
-    private val route: suspend (TurnInput) -> List<String>?,
+    private val route: suspend (TurnInput) -> Route?,
     private val planner: PlannerFactory,
 ) {
     private val pack: DomainPack get() = packOf()
@@ -63,7 +62,10 @@ public class Agent internal constructor(
     private suspend fun plan(input: TurnInput): TurnPlan {
         // The user is waiting: learning can wait.
         review?.cancel()
-        val chosen = route(input)?.mapNotNull { id -> pack.experts.firstOrNull { it.id == id } }
+        val limits = engine.limits()
+        val toolCalls = limits.toolCalls
+        val route = route(input)
+        val chosen = route?.experts?.mapNotNull { id -> pack.experts.firstOrNull { it.id == id } }
         val single = chosen?.singleOrNull()
         val skills = if (toolCalls) kitTools.skills(input.useContext) else emptyList()
         val knowledge = pack.knowledge.filter { single?.knowledge == null || it.id in single.knowledge }
@@ -78,19 +80,20 @@ public class Agent internal constructor(
             add(kitTools.searchChats())
             add(kitTools.saveArtifact())
             add(kitTools.openArtifact())
-            consulted.forEach { add(ExpertTool(it, input)) }
+            consulted.forEach { add(ExpertTool(it, input, route?.forAll.orEmpty())) }
         }
         val found = if (toolCalls) "" else kitTools.lookup(knowledge, input.userText)
         val sources = listOfNotNull(
-            notes("user-notes", "What you noted about the user", MemoryStore.USER),
-            single?.let { notes("expert-notes", "Your notes as ${it.title}", document(it)) },
+            notes("user-notes", "What you noted about the user", MemoryStore.USER, small = limits.contextTokens != null),
+            single?.let { notes("expert-notes", "Your notes as ${it.title}", document(it), small = limits.contextTokens != null) },
             contextSource("artifacts", "Saved artifacts (id: title)") { kit.artifacts.artifacts().take(30).joinToString("\n") { "${it.id}: ${it.title}" } }.takeIf { toolCalls },
         )
         val text = buildString {
             appendLine(pack.instructions.trim())
             appendLine(today())
+            if (pack.rules.isNotBlank()) appendLine(pack.rules.trim())
             if (single != null) appendLine().appendLine(persona(single))
-            if (consulted.isNotEmpty()) appendLine().appendLine(experts(consulted, chosen != null))
+            if (consulted.isNotEmpty()) appendLine().appendLine(experts(consulted, chosen != null, toolCalls))
             if (skills.isNotEmpty()) {
                 appendLine().appendLine("## Skills").appendLine(Prompts.SKILLS)
                 skills.forEach { appendLine("- ${it.name}: ${it.description}") }
@@ -102,7 +105,8 @@ public class Agent internal constructor(
             if (found.isNotEmpty()) appendLine().appendLine("## From the reference texts").appendLine(found)
             if (toolCalls && input.useContext) appendLine().appendLine(Prompts.LEARNING + saveLanguage(input.languageTag) + remember())
         }
-        return planner({ text }, sources, { tools }).plan(input)
+        val task = listOf(route?.forAll.orEmpty(), route?.forAnswer.orEmpty()).filter { it.isNotBlank() }.joinToString("") { "\n" + it.trim() + "\n" }
+        return planner({ text + task }, sources, { tools }, limits.contextTokens).plan(input)
     }
 
     private fun today() = "Today is ${LocalDate.now()}."
@@ -116,25 +120,26 @@ public class Agent internal constructor(
 
     private fun limits(e: Expert) = if (e.boundaries.isBlank()) "" else "\nBoundaries: ${e.boundaries.trim()}"
 
-    private fun experts(list: List<Expert>, required: Boolean) = buildString {
+    private fun experts(list: List<Expert>, required: Boolean, toolCalls: Boolean) = buildString {
         appendLine("## Experts")
-        appendLine(if (required) Prompts.EXPERTS_REQUIRED else if (toolCalls) Prompts.EXPERTS else Prompts.EXPERTS_AS_VIEWS)
+        appendLine(if (!toolCalls) Prompts.EXPERTS_AS_VIEWS else if (required) Prompts.EXPERTS_REQUIRED else Prompts.EXPERTS)
         list.forEach { e -> appendLine("- ${e.title}" + (if (toolCalls) " (${e.toolName})" else "") + ": ${e.focus}" + limits(e)) }
     }.trimEnd()
 
     private fun document(e: Expert) = "expert:" + e.id
 
-    private fun notes(id: String, title: String, document: String) =
-        contextSource(id, title, droppable = false) { kit.memory.current(document)?.text }
+    private fun notes(id: String, title: String, document: String, small: Boolean = false) =
+        contextSource(id, title, droppable = small) { kit.memory.current(document)?.text }
 
     /** A question to an expert: a separate request with its own instructions, notes and tools. It advises and never acts. */
-    private inner class ExpertTool(private val expert: Expert, private val turn: TurnInput) : AiTool {
+    private inner class ExpertTool(private val expert: Expert, private val turn: TurnInput, private val task: String) : AiTool {
         override val name = expert.toolName
         override val description = "Ask ${expert.title}: ${expert.focus}"
         override val parameters: JsonObject = AgentTools.questionSchema
         // The expert follows the "use my data" choice of the turn itself.
         override val usesUserData = false
         override val parallel = true
+        override val showsResult = true
         override val timeoutMillis = EXPERT_TIMEOUT
 
         override suspend fun call(args: JsonObject): String {
@@ -145,8 +150,8 @@ public class Agent internal constructor(
                 if (knowledge.isNotEmpty()) add(kitTools.searchKnowledge(knowledge))
                 if (!learning.confirmMemory) add(kitTools.expertMemory(document(expert)))
             }.filter { turn.useContext || !it.usesUserData }
-            val instructions = "You are ${expert.title}.\n${expert.instructions.trim()}${limits(expert)}\n\n${Prompts.EXPERT_ANSWER}"
-            val plan = planner({ instructions }, listOf(notes("expert-notes", "Your own notes", document(expert))), { tools })
+            val instructions = "You are ${expert.title}.\n${expert.instructions.trim()}${limits(expert)}\n${today()}\n${pack.rules.trim()}\n\n${task.trim()}\n\n${Prompts.EXPERT_ANSWER}"
+            val plan = planner({ instructions }, listOf(notes("expert-notes", "Your own notes", document(expert))), { tools }, null)
                 .plan(turn.copy(userText = question, history = emptyList())) as TurnPlan.Direct
             val answer = StringBuilder()
             loop.run(LlmRequest(plan.system, listOf(LlmTurn.User(question)), tools, options = plan.options ?: options)).collect { if (it is ChatEvent.Text) answer.append(it.delta) }
@@ -156,7 +161,7 @@ public class Agent internal constructor(
 
     /** For `AiChatController(onAnswer = agent::onAnswer)`: counts answers and starts the background review when it is time. */
     public suspend fun onAnswer(question: String, answer: String, useContext: Boolean) {
-        if (!useContext || !toolCalls || learning.reviewEvery <= 0) return
+        if (!useContext || learning.reviewEvery <= 0 || !engine.limits().toolCalls) return
         val answers = withContext(Dispatchers.IO) { ((kit.answersFile.read { it.toInt() } ?: 0) + 1).also { kit.answersFile.write(it.toString()) } }
         if (answers < learning.reviewEvery) return
         val dialog = kit.chatPrefs.conversationId()?.let { kit.history.transcript(it) }.orEmpty().takeLast(learning.reviewEvery * 2)
@@ -174,7 +179,7 @@ public class Agent internal constructor(
     }
 
     private suspend fun review(dialog: List<ChatMessage>) {
-        if (!kit.memoryGate.allows(engine.provider())) return
+        if (!kit.memoryGate.allows(engine.provider()) || !engine.limits().toolCalls) return
         val tools = buildList {
             if (!learning.confirmMemory) add(kitTools.memory())
             if (!learning.confirmSkills) {
