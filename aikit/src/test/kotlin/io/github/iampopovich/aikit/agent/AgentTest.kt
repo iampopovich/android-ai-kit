@@ -186,7 +186,7 @@ class AgentTest {
         ask(agent, useContext = false)
         assertFalse("watering" in patch.requests.last().system)
         kit.skills.delete("sowing-plan")
-        assertTrue("region" in AgentTools(kit, garden, LearningOptions()).skills(true).first { it.name == "sowing-plan" }.content)
+        assertTrue("region" in AgentTools(kit, { garden }, LearningOptions()).skills(true).first { it.name == "sowing-plan" }.content)
     }
 
     @Test
@@ -233,7 +233,7 @@ class AgentTest {
         val reviewed = CompletableDeferred<LlmRequest>()
         val stopped = CompletableDeferred<Unit>()
         val engine = Engine { r ->
-            if (r.system != Prompts.REVIEW) flowOf(text("ok")) else flow {
+            if (!r.system.startsWith(Prompts.REVIEW)) flowOf(text("ok")) else flow {
                 reviewed.complete(r)
                 try { awaitCancellation() } finally { stopped.complete(Unit) }
             }
@@ -296,6 +296,19 @@ class AgentTest {
         refused { DomainPack("", skills = listOf(Skill("a", "d", "c"), Skill("a", "d", "c"))) }
         refused { Expert("Bad id", "A", "", "") }
         refused { Skill("Bad Name", "d", "c") }
+    }
+
+    @Test
+    fun `the pack may change its language while the app runs, and tells what to remember`() = runBlocking {
+        var title = "Baker"
+        val engine = once()
+        val agent = kit.agent({ DomainPack("i", experts = listOf(Expert("baker", title, "bread", "x")), remember = "Note the oven.") }, scope, engine = engine)
+        ask(agent)
+        title = "Пекарь"
+        ask(agent)
+        assertEquals("Пекарь", agent.expertTitle("expert_baker"))
+        assertTrue("- Пекарь (expert_baker)" in engine.requests[1].system && "Note the oven." in engine.requests[1].system)
+        assertTrue("Today is " in engine.requests[0].system)
     }
 
     @Test

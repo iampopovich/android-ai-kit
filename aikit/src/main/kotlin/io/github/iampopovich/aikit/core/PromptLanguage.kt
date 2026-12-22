@@ -9,5 +9,5 @@ public object PromptLanguage {
         Locale.forLanguageTag(languageTag).getDisplayLanguage(Locale.ENGLISH).ifBlank { "English" }
 
     /** The first line of a system prompt. */
-    public fun answerLine(languageTag: String): String = "Always answer in ${name(languageTag)}, regardless of the language of the question."
+    public fun answerLine(languageTag: String): String = "Always answer in ${name(languageTag)}, regardless of the language of the question, the earlier messages and the data."
 }

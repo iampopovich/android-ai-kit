@@ -61,7 +61,9 @@ class ContextPlannerTest {
         var loaded = false
         val system = planner(contextSource("beds", "Beds") { loaded = true; "3 beds" }).direct(useContext = false).system
         assertFalse(loaded)
-        assertEquals("Always answer in German, regardless of the language of the question.\nYou advise on gardening.", system)
+        val language = "Always answer in German, regardless of the language of the question, the earlier messages and the data."
+        // Twice: an earlier dialog in another language outweighs the first line.
+        assertEquals("$language\nYou advise on gardening.\n\n$language", system)
     }
 
     @Test

@@ -19,7 +19,8 @@ import java.util.Date
 import java.util.Locale
 
 /** The kit's own tools of an [Agent]. */
-internal class AgentTools(private val kit: AiKit, private val pack: DomainPack, private val learning: LearningOptions) {
+internal class AgentTools(private val kit: AiKit, private val packOf: () -> DomainPack, private val learning: LearningOptions) {
+    private val pack: DomainPack get() = packOf()
     private val notesLock = Mutex()
     private val skillsLock = Mutex()
     private val texts = mutableMapOf<String, List<String>>()
@@ -78,7 +79,7 @@ internal class AgentTools(private val kit: AiKit, private val pack: DomainPack, 
 
     fun expertMemory(document: String): AiTool = aiTool<NotesArgs>(
         "memory",
-        "Changes your own notes, kept between consultations: findings about this user in your area and what to follow up. Only durable facts, no guesses.",
+        "Changes your own notes, kept between consultations: findings about this user in your area and what to follow up. One note = one short sentence; only durable facts, no guesses, no copies of the user's data. Most consultations need no note.",
     ) { Notes(kit.memory, document, learning.expertChars, notesLock).apply(it.operations) }
 
     /** Learned skills may tell about the user, so without the user's data only those of the pack are visible. */
@@ -160,7 +161,7 @@ internal class AgentTools(private val kit: AiKit, private val pack: DomainPack, 
         return TextSearch.best(query, pieces, 4) { it.first + "\n" + it.second }.joinToString("\n\n") { "[${it.first}]\n${it.second}" }
     }
 
-    private suspend fun pieces(k: Knowledge): List<String> = textsLock.withLock { texts.getOrPut(k.id) { TextSearch.pieces(k.load()) } }
+    private suspend fun pieces(k: Knowledge): List<String> = textsLock.withLock { texts.getOrPut(k.id + "\n" + k.title) { TextSearch.pieces(k.load()) } }
 
     companion object {
         val questionSchema: JsonObject = JsonSchema.of(QuestionArgs.serializer().descriptor)

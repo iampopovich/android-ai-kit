@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -171,6 +172,7 @@ public fun AiChatScreen(
             controller.draftConsumed()
         }
     }
+    val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     KeepAtEnd(listState, state.messages.size)
     Column(modifier.fillMaxSize().imePadding()) {
@@ -219,6 +221,8 @@ public fun AiChatScreen(
                     if (input.isNotBlank()) {
                         controller.send(input)
                         input = ""
+                        // The answer needs the room.
+                        keyboard?.hide()
                     }
                 },
                 onStop = controller::stop,

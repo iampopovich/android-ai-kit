@@ -15,6 +15,8 @@ public class DomainPack(
     public val skills: List<Skill> = emptyList(),
     /** Functions of the app. Those with [AiTool.needsApproval] are used only by the assistant itself, never by an expert. */
     public val tools: List<AiTool> = emptyList(),
+    /** What is worth remembering in this area, added to the kit's own rules of learning. */
+    public val remember: String = "",
 ) {
     init {
         unique("expert", experts.map { it.id })

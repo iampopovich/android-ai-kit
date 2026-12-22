@@ -79,7 +79,8 @@ public class ContextPlanner internal constructor(
         val withData = if (sections.isEmpty()) base else "$base\n\n$DATA_RULE"
         val result = ContextAssembler(budgetTokens).assemble(withData, sections, input.history, input.userText)
         return TurnPlan.Direct(
-            system = if (result.context.isEmpty()) base else withData + "\n\n" + result.context,
+            // Said again at the end: an English dialog or data outweighs a single line at the top.
+            system = (if (result.context.isEmpty()) base else withData + "\n\n" + result.context) + "\n\n" + PromptLanguage.answerLine(input.languageTag),
             note = note(result),
             tools = tools(input),
             history = result.history,

@@ -176,6 +176,21 @@ public class AiKit private constructor(
         options: GenerationOptions? = null,
         note: (AssembledContext) -> String? = { null },
         route: suspend (TurnInput) -> List<String>? = { null },
+    ): Agent = agent({ pack }, scope, sources, profileFields, learning, engine, toolCalls, budgetTokens, options, note, route)
+
+    /** [pack] is asked again on every use: for an app whose language changes while it runs. Keep the ids the same. */
+    public fun agent(
+        pack: () -> DomainPack,
+        scope: CoroutineScope,
+        sources: List<ContextSource> = emptyList(),
+        profileFields: List<ProfileField> = emptyList(),
+        learning: LearningOptions = LearningOptions(),
+        engine: LlmEngine? = null,
+        toolCalls: Boolean = true,
+        budgetTokens: Int = 32_000,
+        options: GenerationOptions? = null,
+        note: (AssembledContext) -> String? = { null },
+        route: suspend (TurnInput) -> List<String>? = { null },
     ): Agent = Agent(this, pack, engine ?: KoogEngine(settings, config.timeouts), scope, learning, options ?: config.options, toolCalls, route) { instructions, own, tools ->
         contextPlanner(instructions, own + sources, profileFields, tools, budgetTokens, options = options, note = note)
     }
