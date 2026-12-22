@@ -9,10 +9,13 @@ import io.github.iampopovich.aikit.core.EndpointUrl
 import io.github.iampopovich.aikit.core.LlmProviderKind
 import io.github.iampopovich.aikit.core.LlmSettingsStore
 import io.github.iampopovich.aikit.core.ModelInfo
+import io.github.iampopovich.aikit.local.LocalAi
+import io.github.iampopovich.aikit.local.LocalModelInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -30,7 +33,7 @@ internal data class SavedConfig(val provider: LlmProviderKind, val model: String
 
 /**
  * Connection wizard: provider -> key (+ URL only for Other) -> check (proves the key, loads the live catalog)
- * -> model -> save. The model step opens only after a passed check; editing provider/URL/key resets it.
+ * -> model -> save, or "On device" -> the list of models for this phone. The model step opens only after a passed check; editing provider/URL/key resets it.
  */
 internal data class AiSettingsUiState(
     val loaded: Boolean = false,
@@ -47,7 +50,16 @@ internal data class AiSettingsUiState(
     val busy: Boolean = false,
     /** Providers the user allowed to receive the app's data. */
     val consents: Set<String> = emptySet(),
+    /** The host's build can run models on the phone. */
+    val localAvailable: Boolean = false,
+    /** The model on the phone in use; null = the cloud provider answers. */
+    val local: LocalModelInfo? = null,
+    /** "On device" is picked in the provider step. */
+    val onDevice: Boolean = false,
 ) {
+    /** Something works already, so the wizard may be left. */
+    val configured: Boolean get() = saved != null || local != null
+
     /** Empty key field = keep the saved key (same provider only). */
     val canReuseSavedKey: Boolean get() = saved?.hasKey == true && saved.provider == provider
     val showKeyField: Boolean get() = provider.usesKey
@@ -70,9 +82,10 @@ internal class AiSettingsViewModel(
     private val checker: ConnectionChecker,
     private val prefs: ChatPrefs,
     providers: List<LlmProviderKind>,
+    private val localAi: LocalAi,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
-        AiSettingsUiState(providers = providers, provider = providers.firstOrNull() ?: LlmProviderKind.DEFAULT),
+        AiSettingsUiState(providers = providers, provider = providers.firstOrNull() ?: LlmProviderKind.DEFAULT, localAvailable = localAi.available),
     )
     val state: StateFlow<AiSettingsUiState> = _state.asStateFlow()
     private var checkJob: Job? = null
@@ -80,7 +93,15 @@ internal class AiSettingsViewModel(
     init {
         viewModelScope.launch {
             val saved = store.settings.first()?.let { SavedConfig(it.provider, it.model, it.baseUrl, it.hasKey) }
-            _state.update { it.copy(loaded = true, saved = saved, editing = saved == null) }
+            localAi.selected.distinctUntilChanged().collect { local ->
+                _state.update {
+                    val first = !it.loaded
+                    val current = if (first) it.copy(loaded = true, saved = saved) else it
+                    // Choosing a model on the phone ends the wizard, giving up the last connection opens it.
+                    val editing = if (local != null) false else (current.editing && !first) || current.saved == null
+                    current.copy(local = local, editing = editing, onDevice = current.onDevice && editing)
+                }
+            }
         }
         viewModelScope.launch { prefs.consents.collect { c -> _state.update { it.copy(consents = c) } } }
     }
@@ -94,8 +115,18 @@ internal class AiSettingsViewModel(
     }
 
     fun selectProvider(provider: LlmProviderKind) {
+        _state.update { it.copy(onDevice = false) }
         if (provider == _state.value.provider) return
         edit { copy(provider = provider, baseUrl = "", apiKey = "") }
+    }
+
+    fun selectOnDevice() {
+        checkJob?.cancel()
+        _state.update { it.copy(onDevice = true, apiKey = "").invalidated() }
+    }
+
+    fun stopLocal() {
+        viewModelScope.launch { localAi.stopUsing() }
     }
 
     fun setBaseUrl(value: String) = edit { copy(baseUrl = value) }
@@ -157,6 +188,8 @@ internal class AiSettingsViewModel(
             // The consent was for the old server; the new address may belong to someone else.
             if (url != null && s.saved?.provider == s.provider && s.saved.baseUrl != url) prefs.revokeConsent(s.provider.name)
             store.save(s.provider, s.model, url, s.apiKey)
+            // Connecting a provider means the user wants it, not the model on the phone.
+            localAi.stopUsing()
             val saved = store.settings.first()?.let { SavedConfig(it.provider, it.model, it.baseUrl, it.hasKey) }
             _state.update { it.copy(saved = saved, editing = false, apiKey = "", busy = false) }
             onSaved()
@@ -165,11 +198,16 @@ internal class AiSettingsViewModel(
 
     /** Open the wizard with the saved provider and address; the check must pass again. */
     fun edit() {
-        val saved = _state.value.saved ?: return
+        val saved = _state.value.saved
         checkJob?.cancel()
+        if (saved == null) {
+            _state.update { it.copy(editing = true, onDevice = false) }
+            return
+        }
         _state.update {
             it.copy(
                 editing = true,
+                onDevice = false,
                 provider = saved.provider,
                 baseUrl = if (saved.provider.hasUserUrl) saved.baseUrl else "",
                 apiKey = "",
@@ -178,9 +216,9 @@ internal class AiSettingsViewModel(
     }
 
     fun cancelEdit() {
-        if (_state.value.saved == null) return
+        if (!_state.value.configured) return
         checkJob?.cancel()
-        _state.update { it.copy(editing = false, apiKey = "").invalidated() }
+        _state.update { it.copy(editing = false, onDevice = false, apiKey = "").invalidated() }
     }
 
     fun clearKey() {
@@ -201,6 +239,9 @@ internal class AiSettingsViewModel(
                     providers = it.providers,
                     provider = it.providers.firstOrNull() ?: LlmProviderKind.DEFAULT,
                     consents = it.consents,
+                    editing = it.local == null,
+                    localAvailable = it.localAvailable,
+                    local = it.local,
                 )
             }
         }

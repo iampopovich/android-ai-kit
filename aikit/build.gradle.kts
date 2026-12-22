@@ -59,6 +59,10 @@ dependencies {
     // DataMigration is part of the API (AiStores).
     api(libs.androidx.datastore.preferences)
 
+    // Models on the phone. A host that wants a small APK excludes the group com.google.ai.edge.litertlm.
+    implementation(libs.litertlm.android)
+    implementation(libs.androidx.work.runtime)
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
@@ -70,6 +74,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     // Not debugImplementation: the test activity would end up in debug builds of the host app.

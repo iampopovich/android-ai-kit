@@ -1,5 +1,6 @@
 package io.github.iampopovich.aikit.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,8 +21,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -42,10 +45,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -61,14 +66,16 @@ import io.github.iampopovich.aikit.R
 import io.github.iampopovich.aikit.core.AiKit
 import io.github.iampopovich.aikit.core.LlmProviderKind
 import io.github.iampopovich.aikit.core.ModelInfo
+import io.github.iampopovich.aikit.local.LocalModelInfo
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * Connection settings: the wizard (provider -> key/URL -> check -> model from the live list) or, once saved,
- * a summary card with Change / Delete key, plus revoking data-sharing consents. No navigation or DI inside.
+ * a summary card with Change / Delete key, plus revoking data-sharing consents. "On device" in the provider step opens
+ * the models for this phone ([AiLocalModelsScreen]) inside this screen. No navigation or DI inside.
  *
- * [header] = the host's own part above both (a model on the phone), [footer] = below the summary (links to the memory).
+ * [header] = the host's own part above both, [footer] = below the summary (links to the memory).
  * [onSaved] is called when the user has connected a provider. [onBack] = null: the host draws its own way back.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -81,8 +88,14 @@ public fun AiSettingsScreen(
     header: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
 ) {
-    val viewModel = viewModel { AiSettingsViewModel(kit.settings, kit.checker, kit.chatPrefs, kit.config.providers) }
+    val viewModel = viewModel { AiSettingsViewModel(kit.settings, kit.checker, kit.chatPrefs, kit.config.providers, kit.local) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var models by rememberSaveable { mutableStateOf(false) }
+    if (models) {
+        BackHandler { models = false }
+        AiLocalModelsScreen(kit, onBack = { models = false }, modifier)
+        return
+    }
     Column(modifier.fillMaxSize()) {
         androidx.compose.material3.TopAppBar(
             title = { Text(stringResource(R.string.aikit_settings_title)) },
@@ -91,21 +104,24 @@ public fun AiSettingsScreen(
             windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         )
         if (!state.loaded) return@Column
-        if (!state.editing && state.saved != null) {
-            SavedSummary(kit, state, viewModel, header, footer)
+        if (!state.editing && state.configured) {
+            SavedSummary(kit, state, viewModel, header, footer, onModels = { models = true })
         } else {
-            Wizard(state, viewModel, Modifier.weight(1f), header, onSaved)
+            Wizard(state, viewModel, Modifier.weight(1f), header, onSaved, onModels = { models = true })
         }
     }
 }
 
 @Composable
-private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsViewModel, header: @Composable () -> Unit, footer: @Composable () -> Unit) {
-    val saved = state.saved ?: return
+private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsViewModel, header: @Composable () -> Unit, footer: @Composable () -> Unit, onModels: () -> Unit) {
+    val saved = state.saved
+    val local = state.local
     var confirmReset by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         header()
-        val key = stringResource(
+        val cloud = saved?.let { "${aiProviderTitle(it.provider)} · ${it.model}" }
+        if (local != null) LocalSummary(local, saved?.provider, onModels, vm::stopLocal)
+        val key = if (saved == null) "" else stringResource(
             when {
                 !saved.provider.usesKey -> R.string.aikit_key_none
                 saved.hasKey -> R.string.aikit_key_saved
@@ -113,25 +129,28 @@ private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsVie
                 else -> R.string.aikit_key_none
             },
         )
-        Card(Modifier.fillMaxWidth().padding(16.dp)) {
+        if (saved != null && local == null) Card(Modifier.fillMaxWidth().padding(16.dp)) {
             androidx.compose.material3.ListItem(
-                headlineContent = { Text("${aiProviderTitle(saved.provider)} · ${saved.model}") },
+                headlineContent = { Text(cloud.orEmpty()) },
                 supportingContent = { Text("$key\n${saved.baseUrl}") },
                 colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
             )
         }
         androidx.compose.material3.ListItem(
-            headlineContent = { Text(stringResource(R.string.aikit_change)) },
+            headlineContent = { Text(stringResource(if (local == null) R.string.aikit_change else R.string.aikit_local_cloud)) },
+            supportingContent = if (local == null) null else {
+                { Text(cloud?.let { stringResource(R.string.aikit_local_cloud_unused, it) } ?: stringResource(R.string.aikit_local_cloud_none)) }
+            },
             leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
             modifier = Modifier.clickable(onClick = vm::edit),
         )
-        if (saved.hasKey) androidx.compose.material3.ListItem(
+        if (saved?.hasKey == true) androidx.compose.material3.ListItem(
             headlineContent = { Text(stringResource(R.string.aikit_clear_key)) },
             supportingContent = { Text(stringResource(R.string.aikit_key_storage)) },
             leadingContent = { Icon(Icons.Outlined.Key, contentDescription = null) },
             modifier = Modifier.clickable(onClick = vm::clearKey),
         )
-        androidx.compose.material3.ListItem(
+        if (saved != null) androidx.compose.material3.ListItem(
             headlineContent = { Text(stringResource(R.string.aikit_reset)) },
             leadingContent = { Icon(Icons.Outlined.RestartAlt, contentDescription = null) },
             modifier = Modifier.clickable { confirmReset = true },
@@ -150,12 +169,40 @@ private fun SavedSummary(kit: AiKit, state: AiSettingsUiState, vm: AiSettingsVie
     }
 }
 
+/** The model on the phone answers now. */
 @Composable
-private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: Modifier, header: @Composable () -> Unit, onSaved: () -> Unit) {
+private fun LocalSummary(local: LocalModelInfo, cloud: LlmProviderKind?, onModels: () -> Unit, onStop: () -> Unit) {
+    val speed = local.tokensPerSecond?.let { stringResource(R.string.aikit_local_tokens_per_second, String.format(LocalConfiguration.current.locales[0], "%.1f", it)) }
+    Card(Modifier.fillMaxWidth().padding(16.dp)) {
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text("${stringResource(R.string.aikit_local_provider)} · ${local.title}") },
+            supportingContent = { Text(listOfNotNull(local.backend, speed).joinToString(" · ") + "\n" + stringResource(R.string.aikit_local_provider_hint)) },
+            colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        )
+    }
+    androidx.compose.material3.ListItem(
+        headlineContent = { Text(stringResource(R.string.aikit_local_choose_other)) },
+        leadingContent = { Icon(Icons.Outlined.PhoneAndroid, contentDescription = null) },
+        modifier = Modifier.clickable(onClick = onModels),
+    )
+    androidx.compose.material3.ListItem(
+        headlineContent = { Text(stringResource(R.string.aikit_local_stop_using)) },
+        supportingContent = { Text(cloud?.let { stringResource(R.string.aikit_local_stop_hint_cloud, aiProviderTitle(it)) } ?: stringResource(R.string.aikit_local_stop_hint)) },
+        leadingContent = { Icon(Icons.Outlined.Block, contentDescription = null) },
+        modifier = Modifier.clickable(onClick = onStop),
+    )
+}
+
+@Composable
+private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: Modifier, header: @Composable () -> Unit, onSaved: () -> Unit, onModels: () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
             item { header() }
-            item { ProviderStep(state.providers, state.provider, vm::selectProvider) }
+            item { ProviderStep(state, vm::selectProvider, vm::selectOnDevice) }
+            if (state.onDevice) {
+                item { LocalStep(onModels) }
+                return@LazyColumn
+            }
             item { ConnectionStep(state, vm) }
             item { StepTitle(stringResource(R.string.aikit_step_model), enabled = state.modelStepEnabled) }
             when {
@@ -195,7 +242,8 @@ private fun Wizard(state: AiSettingsUiState, vm: AiSettingsViewModel, modifier: 
                 }
             }
         }
-        BottomBar(state, vm, onSaved)
+        // On the phone there is nothing to save: the model is chosen in its list.
+        if (!state.onDevice || state.configured) BottomBar(state, vm, onSaved)
     }
 }
 
@@ -210,22 +258,33 @@ private fun StepTitle(text: String, enabled: Boolean = true) {
 }
 
 @Composable
-private fun ProviderStep(providers: List<LlmProviderKind>, selected: LlmProviderKind, onProvider: (LlmProviderKind) -> Unit) {
+private fun ProviderStep(state: AiSettingsUiState, onProvider: (LlmProviderKind) -> Unit, onDevice: () -> Unit) {
     Column {
         StepTitle(stringResource(R.string.aikit_step_provider))
         Column(Modifier.selectableGroup()) {
-            providers.forEach { kind ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .selectable(selected = kind == selected, onClick = { onProvider(kind) }, role = Role.RadioButton)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = kind == selected, onClick = null)
-                    Text(aiProviderTitle(kind), Modifier.padding(start = 8.dp))
-                }
-            }
+            state.providers.forEach { kind -> ProviderRow(aiProviderTitle(kind), !state.onDevice && kind == state.provider) { onProvider(kind) } }
+            if (state.localAvailable) ProviderRow(stringResource(R.string.aikit_local_provider), state.onDevice, onDevice)
         }
+    }
+}
+
+@Composable
+private fun ProviderRow(title: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, onClick = onClick, role = Role.RadioButton).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(title, Modifier.padding(start = 8.dp))
+    }
+}
+
+/** No key and no address: only a model to download. */
+@Composable
+private fun LocalStep(onModels: () -> Unit) {
+    Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.aikit_local_provider_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onModels) { Text(stringResource(R.string.aikit_local_choose)) }
     }
 }
 
@@ -338,7 +397,7 @@ private fun BottomBar(state: AiSettingsUiState, vm: AiSettingsViewModel, onSaved
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
+            if (state.onDevice) Spacer(Modifier.weight(1f)) else Text(
                 if (state.model.isNotBlank() && state.modelStepEnabled) stringResource(R.string.aikit_model_selected, state.model)
                 else stringResource(R.string.aikit_model_none),
                 style = MaterialTheme.typography.bodySmall,
@@ -346,8 +405,8 @@ private fun BottomBar(state: AiSettingsUiState, vm: AiSettingsViewModel, onSaved
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (state.saved != null) TextButton(onClick = vm::cancelEdit) { Text(stringResource(R.string.aikit_cancel)) }
-            Button(onClick = { vm.save(onSaved) }, enabled = state.canSave) { Text(stringResource(R.string.aikit_save)) }
+            if (state.configured) TextButton(onClick = vm::cancelEdit) { Text(stringResource(R.string.aikit_cancel)) }
+            if (!state.onDevice) Button(onClick = { vm.save(onSaved) }, enabled = state.canSave) { Text(stringResource(R.string.aikit_save)) }
         }
     }
 }

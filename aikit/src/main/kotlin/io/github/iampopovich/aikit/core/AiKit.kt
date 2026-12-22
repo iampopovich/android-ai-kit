@@ -14,6 +14,9 @@ import io.github.iampopovich.aikit.context.ContextSource
 import io.github.iampopovich.aikit.context.FileProfileStore
 import io.github.iampopovich.aikit.context.ProfileField
 import io.github.iampopovich.aikit.context.ProfileStore
+import io.github.iampopovich.aikit.local.LocalAi
+import io.github.iampopovich.aikit.local.LocalLlmRuntime
+import io.github.iampopovich.aikit.local.SwitchingEngine
 import io.github.iampopovich.aikit.memory.AssembledContext
 import io.github.iampopovich.aikit.memory.FileMemoryStore
 import io.github.iampopovich.aikit.memory.MemoryConsentGate
@@ -27,6 +30,8 @@ import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import java.io.File
 import java.security.MessageDigest
 
@@ -55,6 +60,10 @@ public data class AiStorage(
      * are useless in a system backup: the key stays on the phone. For a move use [AiKit.exportUserData].
      */
     val encryptFiles: Boolean = false,
+    /** Choice, tests and token of the models on the phone; also the directory of their refreshed catalog. */
+    val localDataStore: String = "ai_local",
+    /** Directory under filesDir for downloaded models. Gigabytes: shared by all users of [forUser]. */
+    val modelsDirectory: String = "ai_models",
 ) {
     /** Separate settings, key and data for one account of an app with several users. */
     public fun forUser(userId: String): AiStorage {
@@ -68,6 +77,7 @@ public data class AiStorage(
             memoryDirectory = memoryDirectory + suffix,
             profileDirectory = profileDirectory + suffix,
             agentDirectory = agentDirectory + suffix,
+            localDataStore = localDataStore + suffix,
         )
     }
 }
@@ -122,10 +132,17 @@ public class AiKit private constructor(
     public val artifacts: ArtifactLibrary,
     /** Answers since the last review; on disk, because a phone app rarely lives for ten answers. */
     internal val answersFile: TextFile,
+    /** Models that run on the phone, without a provider and without internet. */
+    public val local: LocalAi,
     private val scope: CoroutineScope,
 ) : AutoCloseable {
-    /** The provider the user connected in the wizard. Wrap it to switch to another engine, e.g. a model on the phone. */
-    public val engine: LlmEngine = KoogEngine(settings, config.timeouts)
+    /** What the user chose in the settings: a model on the phone or a connected provider. The choice may change between questions. */
+    public val engine: LlmEngine = SwitchingEngine(KoogEngine(settings, config.timeouts), local::engine)
+
+    /** Who answers now, for the host's own screens; null = nothing is set up yet. */
+    public val connection: Flow<ProviderInfo?> = combine(local.selected, settings.settings) { model, cloud ->
+        model?.let(LocalLlmRuntime::provider) ?: cloud?.takeIf { it.model.isNotBlank() }?.let { ProviderInfo(it.provider.name, it.provider.title, it.model) }
+    }
 
     /** The memory goes only to a provider with the user's data consent. */
     public val memoryGate: MemoryConsentGate = MemoryConsentGate(chatPrefs)
@@ -140,7 +157,7 @@ public class AiKit private constructor(
 
     /**
      * Gateway for chat and one-shot requests. [planner] decides the system prompt, data and tools of each chat
-     * turn: [contextPlanner] fits most apps. [engine] = null: the provider the user connected in the wizard.
+     * turn: [contextPlanner] fits most apps. [engine] = null: what the user chose in the settings.
      */
     public fun gateway(
         planner: TurnPlanner = TurnPlanner { TurnPlan.Direct(genericSystemPrompt(it.languageTag)) },
@@ -247,6 +264,7 @@ public class AiKit private constructor(
 
     /** Releases the settings files, so that another kit may open them. This one must not be used afterwards. */
     override fun close() {
+        local.close()
         scope.cancel()
     }
 
@@ -270,6 +288,7 @@ public class AiKit private constructor(
                 skills = SkillLibrary(config.stores.skills ?: FileMemoryStore(File(File(app.filesDir, s.agentDirectory), "skills.json"), cipher = files)),
                 artifacts = ArtifactLibrary(config.stores.artifacts ?: FileMemoryStore(File(File(app.filesDir, s.agentDirectory), "artifacts.json"), cipher = files)),
                 answersFile = TextFile(File(File(app.filesDir, s.agentDirectory), "answers.txt")),
+                local = LocalAi(app, { preferences(s.localDataStore, emptyList()) }, cipher, s.modelsDirectory, owner = s.localDataStore, scope),
                 scope = scope,
             )
         }

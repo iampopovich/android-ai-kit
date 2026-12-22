@@ -7,3 +7,7 @@
 ## Koog ships no rules; its clients look up serializers of their DTOs through serializer(KType).
 -keep class ai.koog.prompt.** { *; }
 -keep class ai.koog.http.** { *; }
+
+## LiteRT-LM ships no rules, and its native code finds classes and callbacks by name. A host may leave the engine out.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**

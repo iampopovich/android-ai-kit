@@ -107,4 +107,8 @@ public fun aiProviderTitle(kind: LlmProviderKind): String =
 
 @Composable
 public fun aiProviderTitle(provider: ProviderInfo): String =
-    if (provider.key == LlmProviderKind.OTHER.name) stringResource(R.string.aikit_provider_other) else provider.title
+    when {
+        provider.onDevice -> stringResource(R.string.aikit_local_provider)
+        provider.key == LlmProviderKind.OTHER.name -> stringResource(R.string.aikit_provider_other)
+        else -> provider.title
+    }

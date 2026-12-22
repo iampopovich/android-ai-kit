@@ -44,8 +44,8 @@ public sealed interface LlmChunk {
 public data class EngineLimits(val toolCalls: Boolean = true, val contextTokens: Int? = null)
 
 /**
- * What talks to a model. The default engine uses the provider the user connected in the wizard. Pass your own to
- * [AiKit.gateway] for an on-device model or your backend: chat, tools, history, memory and UI work unchanged.
+ * What talks to a model. The default engine uses what the user chose in the settings: a provider or a model on the
+ * phone. Pass your own to [AiKit.gateway] for your backend: chat, tools, history, memory and UI work unchanged.
  */
 public interface LlmEngine {
     /** Where requests go; null = not configured. Set [ProviderInfo.onDevice] when the data never leaves the phone. */
@@ -54,6 +54,9 @@ public interface LlmEngine {
     /** Asked on every question: the user may switch between a cloud model and one on the phone. */
     public suspend fun limits(): EngineLimits = EngineLimits()
 
-    /** One model answer. Failures are thrown from the flow as [LlmException]. */
+    /**
+     * One model answer, piece by piece. Failures are thrown from the flow as [LlmException]. The Stop button cancels the
+     * collection: the engine must then stop the model itself, not only the flow, or it goes on computing or billing.
+     */
     public fun stream(request: LlmRequest): Flow<LlmChunk>
 }

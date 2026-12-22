@@ -21,4 +21,10 @@ class DomainFreeTest {
         val users = sources.filter { f -> f.extension == "kt" && f.readLines().any { it.startsWith("import ai.koog") } }.map { it.name }.sorted()
         assertEquals(listOf("ConnectionChecker.kt", "KoogEngine.kt"), users)
     }
+
+    @Test
+    fun `the engine for the phone stays inside three files, a host may leave it out`() {
+        val users = sources.filter { f -> f.extension == "kt" && f.readLines().any { it.startsWith("import com.google.ai.edge") } }.map { it.name }.sorted()
+        assertEquals(listOf("BenchService.kt", "LocalChat.kt", "LocalLlmRuntime.kt"), users)
+    }
 }
