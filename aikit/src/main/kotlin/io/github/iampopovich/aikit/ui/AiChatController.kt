@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 public data class AiChatState(
     val loaded: Boolean = false,
@@ -81,6 +82,7 @@ public class AiChatController(
     private var pending: String? = null
     private var lastQuestion: String? = null
     private var decision: CompletableDeferred<Boolean>? = null
+    private val preparing = AtomicBoolean()
 
     /** Load the provider (it may have changed in the settings), the saved dialog and the toggle. */
     public fun refresh() {
@@ -108,22 +110,31 @@ public class AiChatController(
 
     public fun send(text: String) {
         val question = text.trim()
-        if (question.isEmpty() || _state.value.streaming) return
+        // The second of two quick taps must not wait behind the first one and ask again after its answer.
+        if (question.isEmpty() || _state.value.streaming || !preparing.compareAndSet(false, true)) return
         scope.launch {
-            val provider = gateway.provider()
-            _state.update { it.copy(provider = provider) }
-            if (provider == null) {
-                _state.update { it.copy(error = LlmException(LlmProblem.NotConfigured)) }
-                return@launch
+            try {
+                prepare(question)
+            } finally {
+                preparing.set(false)
             }
-            val use = contextAvailable && _state.value.useContext
-            if (use && !provider.onDevice && !prefs.hasConsent(provider.key)) {
-                pending = question
-                _state.update { it.copy(consent = provider) }
-                return@launch
-            }
-            start(question, use)
         }
+    }
+
+    private suspend fun prepare(question: String) {
+        val provider = gateway.provider()
+        _state.update { it.copy(provider = provider) }
+        if (provider == null) {
+            _state.update { it.copy(error = LlmException(LlmProblem.NotConfigured)) }
+            return
+        }
+        val use = contextAvailable && _state.value.useContext
+        if (use && !provider.onDevice && !prefs.hasConsent(provider.key)) {
+            pending = question
+            _state.update { it.copy(consent = provider) }
+            return
+        }
+        start(question, use)
     }
 
     public fun acceptConsent() {

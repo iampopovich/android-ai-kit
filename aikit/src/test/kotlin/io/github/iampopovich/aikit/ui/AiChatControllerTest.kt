@@ -136,9 +136,13 @@ class AiChatControllerTest {
     @Test
     fun `two quick taps on Send ask once, regenerate asks the last question again`() = runBlocking {
         val engine = FakeEngine(listOf(text("a")))
-        val c = controller(engine)
+        val tapped = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val c = controller(object : LlmEngine by engine {
+            override suspend fun provider(): ProviderInfo? = engine.provider().also { tapped.await() }
+        })
         c.send("q")
         c.send("q")
+        tapped.complete(Unit)
         c.until { it.messages.size == 2 && !it.streaming }
         kotlinx.coroutines.delay(100)
         assertEquals(1, engine.requests.size)
