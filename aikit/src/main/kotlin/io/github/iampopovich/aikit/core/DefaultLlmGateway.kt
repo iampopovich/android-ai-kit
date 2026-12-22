@@ -34,15 +34,24 @@ internal class DefaultLlmGateway(
     override fun chat(conversationId: String, userText: String, useContext: Boolean, approver: ToolApprover): Flow<ChatEvent> = flow {
         if (useContext) emit(ChatEvent.Status(ChatStatus.CollectingData))
         val past = historyStore.transcript(conversationId).takeLast(historyWindow)
-        val plan = planner.plan(TurnInput(userText, useContext, languageTag(), conversationId, past)) as TurnPlan.Direct
-        plan.note?.let { emit(ChatEvent.Note(it)) }
-        val tools = plan.tools.filter { useContext || !it.usesUserData }
-        val turns = (plan.history ?: past).map(::turn) + LlmTurn.User(userText)
         val answer = StringBuilder()
         try {
-            ToolLoop(engine, limits).run(LlmRequest(plan.system, turns, tools, options = plan.options ?: options), approver).collect { event ->
-                if (event is ChatEvent.Text) answer.append(event.delta)
-                emit(event)
+            var attempt = 0
+            while (true) {
+                val plan = planner.plan(TurnInput(userText, useContext, languageTag(), conversationId, past)) as TurnPlan.Direct
+                plan.note?.let { emit(ChatEvent.Note(it)) }
+                val tools = plan.tools.filter { useContext || !it.usesUserData }
+                val turns = (plan.history ?: past).map(::turn) + LlmTurn.User(userText)
+                try {
+                    ToolLoop(engine, limits).run(LlmRequest(plan.system, turns, tools, options = plan.options ?: options), approver).collect { event ->
+                        if (event is ChatEvent.Text) answer.append(event.delta)
+                        emit(event)
+                    }
+                    break
+                } catch (e: LlmException) {
+                    // The engine now knows better how much fits, so the next plan is shorter.
+                    if (e.problem !is LlmProblem.TooLong || answer.isNotEmpty() || ++attempt > REPLANS) throw e
+                }
             }
             if (answer.isBlank()) throw LlmException(LlmProblem.EmptyAnswer)
         } finally {
@@ -61,5 +70,9 @@ internal class DefaultLlmGateway(
     private fun turn(message: ChatMessage): LlmTurn = when (message.role) {
         ChatMessage.Role.USER -> LlmTurn.User(message.text)
         ChatMessage.Role.ASSISTANT -> LlmTurn.Assistant(message.text)
+    }
+
+    private companion object {
+        const val REPLANS = 3
     }
 }

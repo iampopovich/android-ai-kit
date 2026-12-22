@@ -8,6 +8,8 @@ import io.github.iampopovich.aikit.core.ChatEvent
 import io.github.iampopovich.aikit.core.EngineLimits
 import io.github.iampopovich.aikit.core.LlmChunk
 import io.github.iampopovich.aikit.core.LlmEngine
+import io.github.iampopovich.aikit.core.LlmException
+import io.github.iampopovich.aikit.core.LlmProblem
 import io.github.iampopovich.aikit.core.LlmRequest
 import io.github.iampopovich.aikit.core.LlmTurn
 import io.github.iampopovich.aikit.core.NoArgs
@@ -290,6 +292,31 @@ class AgentTest {
         val r = engine.requests.single()
         assertTrue(r.tools.isEmpty())
         assertTrue(r.system, "Clay holds water" in r.system && "- Soil expert: soil" in r.system && "skill_open" !in r.system && "expert_soil" !in r.system)
+    }
+
+    @Test
+    fun `a question too long for a small model is planned again, first without the old dialog`() = runBlocking {
+        val requests = mutableListOf<LlmRequest>()
+        val engine = object : LlmEngine {
+            var context = 4_000
+            override suspend fun provider() = ProviderInfo("L", "Phone", "m", onDevice = true)
+            override suspend fun limits() = EngineLimits(toolCalls = false, contextTokens = context)
+            override fun stream(request: LlmRequest): Flow<LlmChunk> = flow {
+                requests += request
+                if (requests.size in 2..3) {
+                    context /= 2
+                    throw LlmException(LlmProblem.TooLong(9_000, 4_000))
+                }
+                emit(text("long answer ".repeat(400)))
+            }
+        }
+        val agent = kit.agent(garden, scope, engine = engine)
+        ask(agent)
+        val events = ask(agent, "again")
+        assertEquals(4, requests.size)
+        assertEquals(3, requests[1].turns.size)
+        assertEquals("only the question is left", 1, requests[3].turns.size)
+        assertTrue(events.any { it is ChatEvent.Text })
     }
 
     @Test

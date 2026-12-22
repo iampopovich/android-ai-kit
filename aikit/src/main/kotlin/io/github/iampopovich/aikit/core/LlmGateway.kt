@@ -131,6 +131,8 @@ public sealed interface LlmProblem {
     public data object Network : LlmProblem
     /** A model on the phone did not load or did not answer; [detail] is a technical reason. */
     public data class OnDevice(val detail: String) : LlmProblem
+    /** The request is longer than the context of the model: [tokens] of [max]. [LlmGateway.chat] has already tried a shorter one. */
+    public data class TooLong(val tokens: Int, val max: Int) : LlmProblem
     /** The model finished without a single word. */
     public data object EmptyAnswer : LlmProblem
     /** [structured] got no valid JSON even after the retry. */

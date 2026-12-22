@@ -47,6 +47,7 @@ internal class LocalLlmRuntime(
     /** Held for the whole answer: one question at a time, and the engine is not closed under it. */
     private val lock = Mutex()
     private var engine: Engine? = null
+    private val fit = ContextFit(CONTEXT_TOKENS)
 
     /** The answer being generated, so that [release] does not wait for its end. */
     @Volatile private var running: LocalChat? = null
@@ -70,9 +71,10 @@ internal class LocalLlmRuntime(
         override suspend fun provider() = provider(LocalModelInfo(model.title, active.backend.label))
 
         // Even Gemma 4 does not call tools on LiteRT-LM 0.11 (measured), so the data go into the prompt.
-        override suspend fun limits() = EngineLimits(toolCalls = false, contextTokens = CONTEXT_TOKENS)
+        override suspend fun limits() = EngineLimits(toolCalls = false, contextTokens = fit.contextTokens(active.packId))
 
         override fun stream(request: LlmRequest): Flow<LlmChunk> = flow {
+            fit.check(active.packId, texts(request))?.let { throw it }
             lock.withLock {
                 val chat = open(request)
                 running = chat
@@ -83,9 +85,18 @@ internal class LocalLlmRuntime(
                 }
             }
         }.catch { e ->
-            if (e is CancellationException) throw e
+            if (e is CancellationException || e is LlmException) throw e
+            fit.refused(active.packId, texts(request), e.message.orEmpty())?.let { throw it }
             throw LlmException(LlmProblem.OnDevice(e.message ?: e::class.simpleName.orEmpty()), cause = e)
         }.flowOn(Dispatchers.IO)
+
+        private fun texts(request: LlmRequest) = listOf(request.system) + request.turns.map { turn ->
+            when (turn) {
+                is LlmTurn.User -> turn.text
+                is LlmTurn.Assistant -> turn.text
+                is LlmTurn.ToolResults -> ""
+            }
+        }
 
         /** The data in the system prompt differ from question to question, so every question is a new conversation. */
         private fun open(request: LlmRequest): LocalChat {

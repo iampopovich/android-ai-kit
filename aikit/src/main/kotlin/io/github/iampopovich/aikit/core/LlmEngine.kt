@@ -40,7 +40,10 @@ public sealed interface LlmChunk {
     public data class Carry(val value: Any) : LlmChunk
 }
 
-/** What a model can do. [contextTokens] = its whole context when that is small (a model on the phone); null = plenty. */
+/**
+ * What a model can do. [contextTokens] = its whole context when that is small (a model on the phone); null = plenty.
+ * An engine that throws [LlmProblem.TooLong] must report a smaller context from then on: the chat plans the request again.
+ */
 public data class EngineLimits(val toolCalls: Boolean = true, val contextTokens: Int? = null)
 
 /**

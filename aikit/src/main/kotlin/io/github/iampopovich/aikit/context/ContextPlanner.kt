@@ -68,7 +68,7 @@ public class ContextPlanner internal constructor(
     private val sourceTimeoutMillis: Long,
     private val options: GenerationOptions?,
     private val note: (AssembledContext) -> String?,
-    /** The context is so small that the host's data matters more than the notes: they may be dropped. */
+    /** The context is so small that the host's data matters more than the notes: they may be dropped, and so may the whole history. */
     private val small: Boolean = false,
 ) : TurnPlanner {
     init {
@@ -79,7 +79,7 @@ public class ContextPlanner internal constructor(
         val base = PromptLanguage.answerLine(input.languageTag) + "\n" + instructions(input).trim()
         val sections = if (input.useContext) sections(input) else emptyList()
         val withData = if (sections.isEmpty()) base else "$base\n\n$DATA_RULE"
-        val result = ContextAssembler(budgetTokens).assemble(withData, sections, input.history, input.userText)
+        val result = ContextAssembler(budgetTokens, keepMessages = if (small) 0 else 2).assemble(withData, sections, input.history, input.userText)
         return TurnPlan.Direct(
             // Said again at the end: an English dialog or data outweighs a single line at the top.
             system = (if (result.context.isEmpty()) base else withData + "\n\n" + result.context) + "\n\n" + PromptLanguage.answerLine(input.languageTag),

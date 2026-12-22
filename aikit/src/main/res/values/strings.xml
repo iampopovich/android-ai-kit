@@ -164,5 +164,6 @@
     <string name="aikit_on_device_note">The model runs on this phone: no internet needed, but it is slower and makes more mistakes than cloud models. Check its advice.</string>
     <string name="aikit_expert_notes_show">What the experts said (%1$d)</string>
     <string name="aikit_expert_notes_hide">Hide what the experts said</string>
+    <string name="aikit_err_too_long">The question with its data does not fit into this model (tokens: %1$d, limit: %2$d). Start a new chat, turn off your data or choose another model.</string>
     <string name="aikit_err_on_device">The model on the phone did not answer: %1$s</string>
 </resources>
