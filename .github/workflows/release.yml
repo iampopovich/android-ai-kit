@@ -1,0 +1,50 @@
+name: release
+# A tag like 0.1.0 -> tests -> a GitHub release with the AAR and the section of CHANGELOG.md.
+# Apps take the library from JitPack, which builds the same tag (jitpack.yml).
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches VERSION, the changelog has its section
+        run: |
+          grep -qx "VERSION=$VERSION" gradle.properties || { echo "gradle.properties has another VERSION" >&2; exit 1; }
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no section [$VERSION]" >&2; exit 1; }
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :aikit:testDebugUnitTest :aikit:lintDebug :sample:assembleRelease :aikit:assembleRelease --stacktrace
+      - name: Collect the AAR
+        run: |
+          mkdir dist
+          cp aikit/build/outputs/aar/aikit-release.aar "dist/aikit-$VERSION.aar"
+          (cd dist && sha256sum *.aar > SHA256SUMS)
+      # The first request makes JitPack build the tag, so the apps do not wait for it.
+      - name: JitPack
+        run: |
+          url="https://jitpack.io/com/github/iampopovich/android-ai-kit/aikit/$VERSION/aikit-$VERSION.pom"
+          for i in $(seq 1 40); do
+            curl -sfL -m 60 -o /dev/null "$url" && exit 0
+            sleep 15
+          done
+          echo "JitPack did not build $VERSION: https://jitpack.io/com/github/iampopovich/android-ai-kit/$VERSION/build.log" >&2
+          exit 1
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: aikit ${{ github.ref_name }}
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
+          fail_on_unmatched_files: true
