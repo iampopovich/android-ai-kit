@@ -34,7 +34,7 @@ jobs:
       # The first request makes JitPack build the tag, so the apps do not wait for it.
       - name: JitPack
         run: |
-          url="https://jitpack.io/com/github/iampopovich/android-ai-kit/aikit/$VERSION/aikit-$VERSION.pom"
+          url="https://jitpack.io/com/github/iampopovich/android-ai-kit/$VERSION/android-ai-kit-$VERSION.pom"
           for i in $(seq 1 40); do
             curl -sfL -m 60 -o /dev/null "$url" && exit 0
             sleep 15

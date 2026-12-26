@@ -1,4 +1,4 @@
-# JitPack builds the library from a tag: com.github.iampopovich.android-ai-kit:aikit:<tag>
+# JitPack builds the library from a tag: com.github.iampopovich:android-ai-kit:<tag>
 before_install:
   - sdk install java 25-tem
   - sdk use java 25-tem
